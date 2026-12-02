@@ -35,6 +35,8 @@ def build(output_dir: Path, version_override: str = None) -> Path:
     files['Paramood/core/expression_catalog.json'] = (
         SOURCE / 'core' / 'expression_catalog.json'
     ).read_bytes()
+    for path in (SOURCE / 'resources' / 'command').glob('*.png'):
+        files['Paramood/' + path.relative_to(SOURCE).as_posix()] = path.read_bytes()
     files['Paramood/LICENSE'] = (ROOT / 'LICENSE').read_bytes()
     files['Paramood/THIRD_PARTY_NOTICES.txt'] = (ROOT / 'THIRD_PARTY_NOTICES.txt').read_bytes()
     manifest['version'] = version

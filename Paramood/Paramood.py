@@ -561,11 +561,11 @@ class TimelineSelectionChanged(adsk.core.ActiveSelectionEventHandler):
                 _app.log(traceback.format_exc())
 
 
-def _definition(identifier, name, handler):
+def _definition(identifier, name, handler, resources=''):
     existing = _ui.commandDefinitions.itemById(identifier)
     if existing:
         existing.deleteMe()
-    definition = _ui.commandDefinitions.addButtonDefinition(identifier, name, name)
+    definition = _ui.commandDefinitions.addButtonDefinition(identifier, name, name, resources)
     _definitions.append(definition)
     _listen(definition.commandCreated, handler)
     return definition
@@ -579,7 +579,8 @@ def run(context):
         _adapter = FusionAdapter(_app)
         _listen(_app.registerCustomEvent(_SELECTION_EVENT), RestoreSelection())
         _definition('ParamoodApply', 'Apply Paramood Parameter', ApplyCreated())
-        show = _definition('ParamoodShow', 'Paramood', ShowCreated('parameters'))
+        resources = str(Path(__file__).resolve().parent / 'resources' / 'command')
+        show = _definition('ParamoodShow', 'Paramood', ShowCreated('parameters'), resources)
         panel = _ui.allToolbarPanels.itemById('SolidScriptsAddinsPanel')
         if panel:
             control = panel.controls.itemById('ParamoodShow')

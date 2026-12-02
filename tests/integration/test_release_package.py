@@ -21,6 +21,8 @@ def test_release_package_is_self_contained_and_reproducible(tmp_path):
         names = set(archive.namelist())
         assert 'Paramood/Paramood.py' in names
         assert 'Paramood/Paramood.manifest' in names
+        for size in ('16x16', '16x16@2x', '32x32', '32x32@2x'):
+            assert f'Paramood/resources/command/{size}.png' in names
         assert 'Paramood/core/expressions.py' in names
         assert 'Paramood/core/expression_catalog.json' in names
         catalog = json.loads(archive.read('Paramood/core/expression_catalog.json'))
