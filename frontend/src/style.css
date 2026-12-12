@@ -583,6 +583,10 @@ kbd {
   margin-top: 8px;
   padding-top: 8px;
 }
+.model-group-icon {
+  color: var(--muted);
+  flex: 0 0 auto;
+}
 @media (min-width: 640px) {
   .palette-layout {
     display: grid;

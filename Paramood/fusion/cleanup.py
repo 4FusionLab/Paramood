@@ -7,6 +7,7 @@ import uuid
 from ..bridge.protocol import BridgeError
 from ..core.dependencies import cleanup_plan
 from ..core.references import expression_references
+from .parameter_identity import parameter_token, resolve_parameter_token
 
 
 class CleanupMixin:
@@ -92,6 +93,10 @@ class CleanupMixin:
         self._cleanup_preview = None
         design = self._design()
         by_name, graph, _, _, order, fingerprint = self._cleanup_state(design)
+        # Tokens can change over time; resolve saved tokens and compare entities.
+        entities = {name: parameter_token(p) for name, p in by_name.items()}
+        if order and not all(entities.values()):
+            raise BridgeError('CLEANUP_UNAVAILABLE', 'Cannot verify every parameter identity.')
         items = []
         for name in sorted(order):
             p = by_name[name]
@@ -120,8 +125,7 @@ class CleanupMixin:
             'snapshot': snapshot,
             'documentId': self.document_id,
             'fingerprint': fingerprint,
-            # Tokens can change over time; resolve saved tokens and compare entities.
-            'entities': {name: p.entityToken for name, p in by_name.items()},
+            'entities': entities,
         }
         return {'items': items, 'snapshot': snapshot}
 
@@ -149,8 +153,7 @@ class CleanupMixin:
                 'STALE_PREVIEW', 'The model changed. Analyze unused parameters again.'
             )
         for name, token in preview['entities'].items():
-            matches = design.findEntityByToken(token)
-            if len(matches) != 1 or matches[0] != by_name[name] or not by_name[name].isValid:
+            if resolve_parameter_token(design, token) != by_name[name] or not by_name[name].isValid:
                 raise BridgeError('STALE_PREVIEW', 'Parameter identity changed. Analyze again.')
         if not set(names) <= set(candidates):
             raise BridgeError('BAD_REQUEST', 'Only previewed unused parameters can be deleted.')

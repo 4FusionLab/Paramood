@@ -5,6 +5,7 @@ import adsk.fusion
 from ..bridge.protocol import BridgeError
 from ..core.expressions import dependency_closure
 from ..core.references import expression_references, reference_paths
+from .parameter_identity import custom_parameter_owner, parameter_token, resolve_parameter_token
 
 
 class ReferencesMixin:
@@ -65,8 +66,7 @@ class ReferencesMixin:
         if not isinstance(name, str) or not isinstance(token, str) or not token:
             raise BridgeError('BAD_REQUEST', 'A parameter name and entity token are required.')
         parameter = design.allParameters.itemByName(name)
-        matches = design.findEntityByToken(token)
-        if not parameter or len(matches) != 1 or matches[0] != parameter:
+        if not parameter or resolve_parameter_token(design, token) != parameter:
             raise BridgeError('CONFLICT', 'The parameter changed. Refresh and try again.')
         return parameter
 
@@ -87,7 +87,7 @@ class ReferencesMixin:
             path = paths.get(name)
             detail = {
                 'name': name,
-                'entityToken': current.entityToken,
+                'entityToken': parameter_token(current),
                 'expression': current.expression,
                 'path': path or [],
                 'relation': (
@@ -105,7 +105,7 @@ class ReferencesMixin:
                     user_references.append(detail)
                 continue
             try:
-                owner = current.createdBy
+                owner = custom_parameter_owner(current) or current.createdBy
                 dimension = adsk.fusion.SketchDimension.cast(owner)
                 if dimension:
                     owner = dimension.parentSketch

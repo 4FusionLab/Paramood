@@ -1,10 +1,11 @@
-import { useContext, useEffect, useLayoutEffect, useRef, useState } from 'preact/hooks';
+import { useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'preact/hooks';
 import { createContext, type ComponentChildren } from 'preact';
 import {
   ChevronRight,
   Link2,
   X,
   DraftingCompass,
+  Box,
   Shapes,
   ArrowDownAZ,
   ArrowUpAZ,
@@ -14,13 +15,14 @@ import {
   Table2,
   Search,
 } from 'lucide-preact';
-import type { Parameter } from './bridge';
+import type { ModelParameterTree, Parameter } from './bridge';
 import { FindReferences } from './find-references';
 import { Collapsible } from './collapsible';
 import { AnimatedList, Presence } from './presence';
 import { favoriteFeedback, useChangeMotion, valueHighlight } from './motion';
 import { useParameterDrag } from './parameter-drag';
 import { captureTreeScroll, parameterMatches, searchParameterTree } from './parameter-search';
+import { modelParameterTree } from './model-parameter-tree';
 
 export function expressionWithoutUnit(parameter: Parameter): string {
   if (parameter.valueType === 'text' || parameter.unit === 'Text') return parameter.expression;
@@ -42,11 +44,13 @@ function displayValue(parameter: Parameter): string {
 }
 import {
   parameterTree as tree,
+  parameterGroupPaths,
   sortedParameterChildren as sortedChildren,
   type ParameterNode,
   type ParameterSort as Sort,
 } from './parameter-tree';
 type Node = ParameterNode<Parameter>;
+type ParameterSection = 'named' | 'favorites' | 'model';
 type RenameSession = {
   active: symbol | null;
   open: (id: symbol) => void;
@@ -75,7 +79,7 @@ function Branch({
   busy,
   expansion,
   dropGroup,
-  inFavorites = false,
+  section,
   animate = true,
 }: {
   name: string;
@@ -84,7 +88,7 @@ function Branch({
   busy?: boolean;
   documentId?: string;
   expansion: Expansion;
-  inFavorites?: boolean;
+  section: ParameterSection;
   animate?: boolean;
   dropGroup?: string | null;
   node: Node;
@@ -96,7 +100,8 @@ function Branch({
   editingName?: string;
   editor?: ComponentChildren;
 }) {
-  const expansionPath = inFavorites ? `$favorites.${path}` : path;
+  const expansionPath =
+    node.modelGroup?.key ?? (section === 'favorites' ? `$favorites.${path}` : path);
   const open = Object.prototype.hasOwnProperty.call(expansion.states, expansionPath)
     ? expansion.states[expansionPath]
     : expansion.open;
@@ -113,7 +118,7 @@ function Branch({
   const [newName, setNewName] = useState('');
   const parameter = node.parameter;
   // Favorites groups provide context while parameter actions still target one native parameter.
-  const isGroup = !inFavorites && (node.isGroup ?? node.children.size > 0);
+  const isGroup = section === 'named' && (node.isGroup ?? node.children.size > 0);
   const groupRename = isGroup && !!onRenameGroup;
   const renameLabel = groupRename ? `Rename group ${path}` : `Rename ${parameter?.name}`;
   const rename = () =>
@@ -126,28 +131,32 @@ function Branch({
     650,
   );
   const favorite = useChangeMotion<HTMLButtonElement>(!!parameter?.favorite, favoriteFeedback, 220);
-  const renderChild = ([child, value]: [string, Node]) => (
-    <Branch
-      key={child}
-      name={child}
-      node={value}
-      path={`${path}.${child}`}
-      sort={sort}
-      expansion={expansion}
-      inFavorites={inFavorites}
-      animate={animate}
-      documentId={documentId}
-      onFavorite={onFavorite}
-      busy={busy}
-      dropGroup={dropGroup}
-      onEdit={onEdit}
-      onDelete={onDelete}
-      onRename={onRename}
-      onRenameGroup={onRenameGroup}
-      editingName={editingName}
-      editor={editor}
-    />
-  );
+  const renderChild = ([id, value]: [string, Node]) => {
+    const child =
+      value.modelGroup?.name ?? (section === 'model' ? value.parameter?.name : id) ?? id;
+    return (
+      <Branch
+        key={id}
+        name={child}
+        node={value}
+        path={`${path}.${child}`}
+        sort={sort}
+        expansion={expansion}
+        section={section}
+        animate={animate}
+        documentId={documentId}
+        onFavorite={onFavorite}
+        busy={busy}
+        dropGroup={dropGroup}
+        onEdit={onEdit}
+        onDelete={onDelete}
+        onRename={onRename}
+        onRenameGroup={onRenameGroup}
+        editingName={editingName}
+        editor={editor}
+      />
+    );
+  };
   return (
     <div class="tree-node">
       <div
@@ -155,6 +164,7 @@ function Branch({
         class={`tree-row ${isGroup && dropGroup === path ? 'parameter-drop-target' : ''}`}
         data-parameter-name={parameter?.name}
         data-parameter-group={isGroup ? path : undefined}
+        data-model-group={node.modelGroup?.kind}
       >
         {node.children.size > 0 ? (
           <button
@@ -167,6 +177,12 @@ function Branch({
           </button>
         ) : (
           <span class="tree-spacer" />
+        )}
+        {node.modelGroup?.kind === 'component' && (
+          <Box class="model-group-icon" size={14} aria-hidden="true" />
+        )}
+        {node.modelGroup?.kind === 'feature' && (
+          <Shapes class="model-group-icon" size={14} aria-hidden="true" />
         )}
         {parameter && onFavorite && (
           <button
@@ -315,6 +331,8 @@ function Branch({
 }
 export function ParameterList({
   parameters,
+  modelTree,
+  createdParameters,
   onEdit,
   onDelete,
   onRename,
@@ -328,6 +346,8 @@ export function ParameterList({
   editor,
 }: {
   parameters: Parameter[];
+  modelTree?: ModelParameterTree;
+  createdParameters?: string[];
   onCopyReference?: (name: string) => void;
   onCleanup?: () => void;
   onFavorite?: (parameter: Parameter) => void;
@@ -456,43 +476,65 @@ export function ParameterList({
   const modelsExpanded = searching
     ? (searchExpansion.states['$models'] ?? searchExpansion.open)
     : modelsOpen;
-  const [editInFeatured, setEditInFeatured] = useState(false);
+  const [editSection, setEditSection] = useState<ParameterSection>('named');
   const [sortBy, setSortBy] = useState<'name' | 'value'>('name');
   const [descending, setDescending] = useState(false);
   const sort: Sort = { by: sortBy, descending };
-  const matches = parameters.filter((p) => parameterMatches(p, query));
-  const featured = matches.filter((p) => p.favorite);
-  const users = searchParameterTree(
-    tree(parameters.filter((p) => p.kind !== 'model' || !/^d\d+$/i.test(p.name))),
-    query,
+  const userTree = useMemo(
+    () => tree(parameters.filter((p) => p.kind !== 'model' || !/^d\d+$/i.test(p.name))),
+    [parameters],
   );
-  const models = searchParameterTree(
-    tree(parameters.filter((p) => p.kind === 'model' && /^d\d+$/i.test(p.name))),
-    query,
+  const modelRoot = useMemo(() => {
+    const models = parameters.filter((parameter) => parameter.kind === 'model');
+    return modelTree
+      ? modelParameterTree(models, modelTree)
+      : tree(models.filter((parameter) => /^d\d+$/i.test(parameter.name)));
+  }, [parameters, modelTree]);
+  const matchingParameters = new Set(
+    searching ? parameters.filter((p) => parameterMatches(p, query)) : parameters,
   );
-  const renderNodes = (root: Node, order?: Sort, inFavorites = false) => {
-    const renderBranch = ([name, node]: [string, Node]) => (
+  const users = searchParameterTree(userTree, query);
+  const models = searchParameterTree(modelRoot, query, matchingParameters);
+  const featured = parameters.filter((p) => p.favorite && matchingParameters.has(p));
+  useLayoutEffect(() => {
+    if (!createdParameters?.length) return;
+    const paths = createdParameters.flatMap(parameterGroupPaths);
+    if (paths.length) {
+      const states = Object.fromEntries(paths.map((path) => [path, true]));
+      for (const update of [setNormalExpansion, setSearchExpansion])
+        update((state) => ({ ...state, states: { ...state.states, ...states } }));
+    }
+    // Keep the search field open, but clear a filter that hides a new row.
+    if (searching) {
+      const visibleNames = new Set(
+        parameters.filter((p) => parameterMatches(p, query)).map((p) => p.name),
+      );
+      if (createdParameters.some((name) => !visibleNames.has(name))) setQuery('');
+    }
+  }, [createdParameters]);
+  const renderNodes = (root: Node, order?: Sort, section: ParameterSection = 'named') => {
+    const renderBranch = ([id, node]: [string, Node]) => (
       <Branch
-        key={name}
+        key={id}
         sort={order}
         dropGroup={moving.preview?.error ? null : moving.preview?.group}
-        expansion={inFavorites ? favoriteExpansion : expansion}
-        inFavorites={inFavorites}
+        expansion={section === 'favorites' ? favoriteExpansion : expansion}
+        section={section}
         animate={animate}
         documentId={documentId}
         onFavorite={onFavorite}
         busy={busy}
-        name={name}
-        path={name}
+        name={node.modelGroup?.name ?? id}
+        path={node.modelGroup?.name ?? id}
         node={node}
         onEdit={(parameter) => {
-          setEditInFeatured(inFavorites);
+          setEditSection(section);
           onEdit(parameter);
         }}
         onDelete={onDelete}
         onRename={onRename}
-        onRenameGroup={inFavorites ? undefined : onRenameGroup}
-        editingName={editInFeatured === inFavorites ? editingName : undefined}
+        onRenameGroup={section === 'named' ? onRenameGroup : undefined}
+        editingName={editSection === section ? editingName : undefined}
         editor={editor}
       />
     );
@@ -502,7 +544,7 @@ export function ParameterList({
       <AnimatedList
         items={sortedChildren(root, order)}
         itemKey={([name]) => name}
-        class={inFavorites ? 'featured-entry' : undefined}
+        class={section === 'favorites' ? 'featured-entry' : undefined}
         animate={animate}
       >
         {renderBranch}
@@ -567,7 +609,7 @@ export function ParameterList({
                 aria-label="Search parameters"
                 placeholder="Search parameters"
                 value={query}
-                title="Search names, native or virtual paths, expressions, and comments"
+                title="Search names, components, features, paths, expressions, and comments"
                 onInput={(event) => updateQuery(event.currentTarget.value)}
                 onKeyDown={(event) => {
                   if (event.key === 'Escape') {
@@ -588,8 +630,8 @@ export function ParameterList({
           </Collapsible>
           {searching && (
             <p class="helper" role="status">
-              {matches.length
-                ? `${matches.length} matching parameter${matches.length === 1 ? '' : 's'}`
+              {matchingParameters.size
+                ? `${matchingParameters.size} matching parameter${matchingParameters.size === 1 ? '' : 's'}`
                 : 'No matching parameters'}
             </p>
           )}
@@ -622,7 +664,7 @@ export function ParameterList({
                 <ChevronRight size={14} /> Favorite parameters ({featured.length})
               </button>
               <Collapsible open={favoritesExpanded} animate={animate}>
-                {renderNodes(tree(featured), undefined, true)}
+                {renderNodes(tree(featured), undefined, 'favorites')}
               </Collapsible>
             </div>
           </Collapsible>
@@ -719,7 +761,7 @@ export function ParameterList({
                 <ChevronRight size={14} /> Model parameters
               </button>
               <Collapsible open={modelsExpanded} animate={animate}>
-                {renderNodes(models)}
+                {renderNodes(models, undefined, 'model')}
                 {!models.children.size && <p class="helper">No model parameters</p>}
               </Collapsible>
             </div>

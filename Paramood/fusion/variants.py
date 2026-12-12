@@ -8,6 +8,7 @@ import adsk.core
 from ..bridge.protocol import BridgeError
 from ..core.text import map_code, normalize_literals
 from ..core.variants import encode_variants, values_match
+from .parameter_identity import parameter_token, resolve_parameter_token
 from .variant_table import VariantTableMixin
 
 GROUP = '4FusionLab.Paramood'
@@ -36,13 +37,9 @@ class VariantsMixin(VariantTableMixin):
             ) from exc
 
     def _resolve_variant_parameter(self, design, entry):
-        try:
-            matches = design.findEntityByToken(entry['entityToken'])
-        except RuntimeError:
+        parameter = resolve_parameter_token(design, entry['entityToken'])
+        if not parameter:
             return None
-        if len(matches) != 1:
-            return None
-        parameter = matches[0]
         current = self._editable_parameter(design, parameter.name)
         if not current or current != parameter:
             return None
@@ -210,7 +207,7 @@ class VariantsMixin(VariantTableMixin):
     def _variant_entry(parameter, expression=None):
         return {
             'name': parameter.name,
-            'entityToken': parameter.entityToken,
+            'entityToken': parameter_token(parameter),
             'expression': parameter.expression if expression is None else expression,
             'unit': parameter.unit,
             'value': parameter.textValue if parameter.unit == 'Text' else parameter.value,

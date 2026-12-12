@@ -3,8 +3,15 @@ export type ParameterNode<T extends { name: string }> = {
   parameter?: T;
   /** Structural identity from the full tree, independent of visible search results. */
   isGroup?: boolean;
+  modelGroup?: { name: string; kind: 'component' | 'feature'; key: string };
 };
 const virtualName = /^[A-Za-zА-Яа-яЁё][A-Za-zА-Яа-яЁё0-9]*(?:_[A-Za-zА-Яа-яЁё0-9]+)+$/;
+
+export function parameterGroupPaths(name: string): string[] {
+  if (!virtualName.test(name)) return [];
+  const parts = name.split('_');
+  return parts.slice(0, -1).map((_, index) => parts.slice(0, index + 1).join('.'));
+}
 
 /** Use the same virtual subtree membership for drag snapshots and bridge requests. */
 export function parameterGroupMembers<T extends { name: string }>(

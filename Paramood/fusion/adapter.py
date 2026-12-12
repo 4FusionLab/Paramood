@@ -32,6 +32,8 @@ from ..bridge.protocol import BridgeError
 from ..bridge.formatting import display_quantity
 from .variants import VariantsMixin
 from .parameter_groups import ParameterGroupsMixin
+from .parameter_identity import custom_parameter_owner, parameter_token, resolve_parameter_token
+from .model_parameter_tree import ModelParameterTree
 from .references import ReferencesMixin
 from .cleanup import CleanupMixin
 from .expression_engine import NativeExpressionEngine
@@ -108,6 +110,7 @@ class FusionAdapter(CleanupMixin, ReferencesMixin, ParameterGroupsMixin, Variant
         self.in_command = False
         self.in_direct_apply = False
         self._validating_mutation = False
+        self._model_feature_owners = {}
 
     def _require_mutation_context(self, transaction_only=False):
         if self._validating_mutation:
@@ -174,6 +177,7 @@ class FusionAdapter(CleanupMixin, ReferencesMixin, ParameterGroupsMixin, Variant
         self._document = None
         self._document_id = None
         self._draft_id = None
+        self._model_feature_owners = {}
 
     def _design(self):
         doc = self.app.activeDocument
@@ -184,6 +188,7 @@ class FusionAdapter(CleanupMixin, ReferencesMixin, ParameterGroupsMixin, Variant
         if self._document is None or self._document != doc:
             self._document = doc
             self._document_id = uuid.uuid4().hex
+            self._model_feature_owners = {}
             self._draft_documents = [
                 (item, identity)
                 for item, identity in self._draft_documents
@@ -375,6 +380,7 @@ class FusionAdapter(CleanupMixin, ReferencesMixin, ParameterGroupsMixin, Variant
             return {**document, 'isDirect': True, 'parameters': []}
         manager = design.fusionUnitsManager
         parameters = []
+        model_tree = None
         for param in design.allParameters:
             try:
                 display = (
@@ -390,6 +396,11 @@ class FusionAdapter(CleanupMixin, ReferencesMixin, ParameterGroupsMixin, Variant
                 display = ''
             user_param = design.userParameters.itemByName(param.name)
             is_user = bool(user_param and user_param == param)
+            placement = {}
+            if not is_user:
+                if model_tree is None:
+                    model_tree = ModelParameterTree(design, self._model_feature_owners)
+                placement = model_tree.placement(param)
             driven = not is_user and _is_driven(param)
             try:
                 value_expression = _value_expression(param)
@@ -403,7 +414,7 @@ class FusionAdapter(CleanupMixin, ReferencesMixin, ParameterGroupsMixin, Variant
                     if current.name in visited:
                         continue
                     visited.add(current.name)
-                    owner = getattr(current, 'createdBy', None)
+                    owner = custom_parameter_owner(current) or getattr(current, 'createdBy', None)
                     if owner:
                         type_name = owner.objectType.rsplit('::', 1)[-1]
                         if type_name == 'Sketch':
@@ -426,10 +437,11 @@ class FusionAdapter(CleanupMixin, ReferencesMixin, ParameterGroupsMixin, Variant
                     'kind': 'user' if is_user else 'model',
                     'linked': bool(bindings),
                     'bindings': sorted(bindings),
-                    'entityToken': getattr(param, 'entityToken', ''),
+                    'entityToken': parameter_token(param),
                     'driven': driven,
                     'favorite': getattr(param, 'isFavorite', None),
                     'valueExpression': value_expression,
+                    **placement,
                 }
             )
         variant_state = self._variants_state(design)
@@ -442,6 +454,7 @@ class FusionAdapter(CleanupMixin, ReferencesMixin, ParameterGroupsMixin, Variant
         for parameter in parameters:
             parameter['unused'] = parameter['name'] in unused
             parameter['configured'] = parameter['name'] in controlled
+        self._model_feature_owners = model_tree.owners if model_tree else {}
         return {
             **document,
             'defaultLengthUnit': manager.defaultLengthUnits,
@@ -451,6 +464,7 @@ class FusionAdapter(CleanupMixin, ReferencesMixin, ParameterGroupsMixin, Variant
                 else None
             ),
             'parameters': parameters,
+            **({'modelTree': model_tree.as_dict()} if model_tree else {}),
             **variant_state,
         }
 
@@ -809,13 +823,8 @@ class FusionAdapter(CleanupMixin, ReferencesMixin, ParameterGroupsMixin, Variant
                 raise BridgeError('BAD_REQUEST', 'Parameter identity or favorite state is missing.')
             design = self._design()
             parameter = design.allParameters.itemByName(name) if design else None
-            matches = design.findEntityByToken(token) if design else []
-            if (
-                not parameter
-                or len(matches) != 1
-                or matches[0] != parameter
-                or parameter.isFavorite != expected
-            ):
+            resolved = resolve_parameter_token(design, token)
+            if not parameter or resolved != parameter or parameter.isFavorite != expected:
                 raise BridgeError('CONFLICT', 'The parameter changed. Refresh and try again.')
             self._before_mutation({'expression': parameter.expression, 'unit': parameter.unit})
             try:
@@ -847,8 +856,8 @@ class FusionAdapter(CleanupMixin, ReferencesMixin, ParameterGroupsMixin, Variant
                 raise BridgeError('INVALID_PARAMETER_NAME', 'Enter a valid parameter name.')
             design = self._design()
             parameter = design.allParameters.itemByName(name) if design else None
-            matches = design.findEntityByToken(token) if design else []
-            if not parameter or len(matches) != 1 or matches[0] != parameter:
+            resolved = resolve_parameter_token(design, token)
+            if not parameter or resolved != parameter:
                 raise BridgeError('CONFLICT', 'The parameter changed. Refresh and try again.')
             if not self._editable_parameter(design, name):
                 raise BridgeError('READ_ONLY', 'This parameter cannot be renamed.')
@@ -880,8 +889,8 @@ class FusionAdapter(CleanupMixin, ReferencesMixin, ParameterGroupsMixin, Variant
                 )
             design = self._design()
             parameter = design.allParameters.itemByName(name) if design else None
-            matches = design.findEntityByToken(token) if design else []
-            if not parameter or len(matches) != 1 or matches[0] != parameter:
+            resolved = resolve_parameter_token(design, token)
+            if not parameter or resolved != parameter:
                 raise BridgeError('CONFLICT', 'The parameter changed. Refresh and try again.')
             if _is_driven(parameter):
                 raise BridgeError(

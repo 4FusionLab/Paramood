@@ -5,6 +5,7 @@ import re
 from ..bridge.protocol import BridgeError
 from ..core.text import map_code
 from ..core.variants import encode_variants
+from .parameter_identity import resolve_parameter_token
 
 _GROUP = re.compile(r'[A-Za-zА-Яа-яЁё][A-Za-zА-Яа-яЁё0-9]*(?:_[A-Za-zА-Яа-яЁё0-9]+)*')
 
@@ -52,10 +53,8 @@ class ParameterGroupsMixin:
         renames = {}
         for entry in expected:
             parameter = by_name[entry['name']]
-            matches = design.findEntityByToken(entry['entityToken'])
             if (
-                len(matches) != 1
-                or matches[0] != parameter
+                resolve_parameter_token(design, entry['entityToken']) != parameter
                 or parameter.expression != entry['expression']
                 or parameter.unit != entry['unit']
             ):

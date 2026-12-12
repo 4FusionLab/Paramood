@@ -5,7 +5,7 @@ import { act } from 'preact/test-utils';
 import { EditorView } from '@codemirror/view';
 import { currentCompletions, startCompletion } from '@codemirror/autocomplete';
 import { App } from './main';
-import type { Parameter, Preview } from './bridge';
+import type { ApplyResult, Parameter, Preview } from './bridge';
 let host: HTMLDivElement;
 afterEach(() => {
   if (host) act(() => render(null, host));
@@ -18,6 +18,7 @@ function mount(
   sampledPreview = false,
   previewItems?: Preview['items'],
   parameters: Parameter[] = [],
+  applyParameters?: (text: string) => ApplyResult,
 ) {
   window.location.hash = hash;
   const calls: { action: string; payload: Record<string, unknown> }[] = [];
@@ -51,7 +52,9 @@ function mount(
                 : { valid: false, items: [] }
             : data.action === 'calculator.evaluate'
               ? { value: 5, formatted: '5' }
-              : {};
+              : data.action === 'parameters.apply'
+                ? (applyParameters?.(data.payload.text) ?? {})
+                : {};
       window.fusionJavaScriptHandler!.handle(
         'response',
         JSON.stringify({ requestId: data.requestId, ok: true, documentId: 'doc', data: response }),
@@ -1072,6 +1075,77 @@ it('enables Apply and sends the complete assignment with its trailing semicolon'
     apply.click();
   });
   expect(calls.some((c) => c.action === 'parameters.apply' && c.payload.text === text)).toBe(true);
+});
+
+it('reveals only the named paths of parameters created by a successful batch', async () => {
+  const parameter = (name: string, value: number): Parameter => ({
+    name,
+    expression: `${value} mm`,
+    value,
+    unit: 'mm',
+    kind: 'user',
+  });
+  const expanded = parameter('keep_width', 1);
+  const collapsed = parameter('quiet_width', 2);
+  const parameters = [expanded, collapsed];
+  const spelling = 'frame.inner.width=15; lid.depth=5; plain=1';
+  const newParameters = [
+    parameter('frame_inner_width', 15),
+    parameter('lid_depth', 5),
+    parameter('plain', 1),
+  ];
+  const applyParameters = vi.fn((text: string): ApplyResult => {
+    if (text === spelling) {
+      parameters.push(...newParameters);
+      return { created: newParameters.map((p) => p.name), updated: [] };
+    }
+    parameters[1] = parameter('quiet_width', 3);
+    return { created: [], updated: ['quiet_width'] };
+  });
+  mount(
+    '#parameters',
+    false,
+    newParameters.map((p) => ({ ...p, status: 'New' })),
+    parameters,
+    applyParameters,
+  );
+  const button = (label: string) =>
+    host.querySelector<HTMLButtonElement>(`[aria-label="${label}"]`);
+  const row = (name: string) => host.querySelector(`[data-parameter-name="${name}"]`);
+  await vi.waitFor(() => expect(button('Expand keep')).toBeTruthy());
+  act(() => button('Expand keep')!.click());
+  act(() => button('Show parameter search')!.click());
+  const search = host.querySelector<HTMLInputElement>('input[type="search"]')!;
+  act(() => {
+    search.value = 'keep';
+    search.dispatchEvent(new Event('input', { bubbles: true }));
+  });
+  const editor = EditorView.findFromDOM(host.querySelector<HTMLElement>('.cm-content')!)!;
+  async function submit(text: string) {
+    act(() => editor.dispatch({ changes: { from: 0, to: editor.state.doc.length, insert: text } }));
+    const apply = () =>
+      Array.from(host.querySelectorAll('button')).find((b) =>
+        b.textContent?.includes('Apply parameters'),
+      );
+    await vi.waitFor(() => expect(apply()?.disabled).toBe(false));
+    await act(async () => apply()!.click());
+    await vi.waitFor(() => expect(editor.state.doc.toString()).toBe(''));
+  }
+  await submit(spelling);
+  expect(applyParameters).toHaveBeenLastCalledWith(spelling);
+  for (const p of newParameters) expect(row(p.name)).toBeTruthy();
+  for (const path of ['keep', 'frame', 'frame.inner', 'lid'])
+    expect(button(`Collapse ${path}`)).toBeTruthy();
+  expect(button('Expand quiet')).toBeTruthy();
+  expect(search.value).toBe('');
+
+  act(() => button('Collapse frame')!.click());
+  await submit('quiet.width=3');
+  expect(applyParameters).toHaveBeenLastCalledWith('quiet.width=3');
+  expect(button('Expand frame')).toBeTruthy();
+  expect(button('Expand quiet')).toBeTruthy();
+  expect(row('frame_inner_width')).toBeNull();
+  expect(row('quiet_width')).toBeNull();
 });
 
 it('sends a group rename with every descendant identity in the current document', async () => {

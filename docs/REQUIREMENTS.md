@@ -212,6 +212,10 @@ Parameter Cleanup is launched as a separate command.
 
 In the list of named parameters, you can sort by name or value, switch direction, and bulk expand and collapse groups. The groups are initially collapsed. Favorites are displayed separately and are synchronized with the standard Fusion favorites.
 
+After a batch from the expression panel creates parameters, expand the named groups that contain the new rows. Keep unrelated branches in their current state.
+
+**Model parameters** shows the root assembly and local components, with child components nested under their parents. Repeated instances share one parameter branch at the first occurrence of their component. Creating operations follow Fusion Timeline order within each component, including operations inside a collapsed Timeline group. Search matches component and operation names as well as parameter fields. Keep rows visible when the component, operation, or Timeline position is unavailable.
+
 ---
 
 # 3. Technology stack

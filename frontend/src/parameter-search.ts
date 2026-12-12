@@ -15,21 +15,38 @@ export function parameterMatches(parameter: Parameter, query: string): boolean {
 
 /** Keep matching parameters and their ancestors, without unrelated parent values. */
 export function searchParameterTree(
-  node: ParameterNode<Parameter>,
+  root: ParameterNode<Parameter>,
   query: string,
+  matches?: Set<Parameter>,
 ): ParameterNode<Parameter> {
-  if (!query.trim()) return node;
-  const children = new Map<string, ParameterNode<Parameter>>();
-  for (const [name, child] of node.children) {
-    const result = searchParameterTree(child, query);
-    if (result.parameter || result.children.size) children.set(name, result);
+  const needle = folded(query.trim());
+  if (!needle) return root;
+  function visit(node: ParameterNode<Parameter>, parentPath: string): ParameterNode<Parameter> {
+    const label = node.modelGroup?.name;
+    const path = label ? `${parentPath ? `${parentPath}.` : ''}${label}` : parentPath;
+    const children = new Map<string, ParameterNode<Parameter>>();
+    for (const [name, child] of node.children) {
+      const result = visit(child, path);
+      if (result.parameter || result.children.size) children.set(name, result);
+    }
+    const parameter =
+      node.parameter &&
+      (parameterMatches(node.parameter, query) ||
+        (!!path &&
+          [node.parameter.name, node.parameter.name.replaceAll('_', '.')].some((name) =>
+            folded(`${path}.${name}`).includes(needle),
+          )))
+        ? node.parameter
+        : undefined;
+    if (parameter) matches?.add(parameter);
+    return {
+      ...node,
+      children,
+      isGroup: node.isGroup ?? node.children.size > 0,
+      parameter,
+    };
   }
-  return {
-    children,
-    isGroup: node.isGroup ?? node.children.size > 0,
-    parameter:
-      node.parameter && parameterMatches(node.parameter, query) ? node.parameter : undefined,
-  };
+  return visit(root, '');
 }
 
 /** Capture nested palette scrolling and the document scroller before filtering shrinks them. */

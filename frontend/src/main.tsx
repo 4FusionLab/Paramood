@@ -12,6 +12,7 @@ import {
   onParametersPrefill,
   request,
   type Calculation,
+  type ApplyResult,
   type CleanupItem,
   type ModelState,
   type Preview,
@@ -56,6 +57,7 @@ export function App() {
     [previewDoc, setPreviewDoc] = useState(''),
     [previewRevision, setPreviewRevision] = useState(0);
   const [view, setView] = useState<'editor' | 'list' | 'hybrid'>('hybrid');
+  const [createdParameters, setCreatedParameters] = useState<string[]>();
   const [feedbackDismissed, setFeedbackDismissed] = useState(false);
   const [noticeVersion, setNoticeVersion] = useState(0);
   function showNotice(value: string) {
@@ -120,6 +122,7 @@ export function App() {
       const draftId = next.draftId || next.documentId;
       if (lastDocument.current !== draftId) {
         setProblem('');
+        setCreatedParameters(undefined);
         if (lastDocument.current) {
           drafts.current.set(lastDocument.current, {
             text: textRef.current,
@@ -281,6 +284,7 @@ export function App() {
   }, [expression, model, loading]);
   async function apply() {
     const id = doc.current,
+      draftId = lastDocument.current,
       submitted = textRef.current;
     if (
       !id ||
@@ -305,7 +309,7 @@ export function App() {
     setBusy(true);
     setProblem('');
     try {
-      await request(
+      const applied = await request<ApplyResult>(
         'parameters.apply',
         { text: submitted, snapshotToken: preview!.snapshotToken },
         id,
@@ -314,6 +318,8 @@ export function App() {
       if (doc.current !== id) return;
       if (textRef.current === submitted) setText('');
       await refreshOnFocus(true);
+      if (doc.current === id && lastDocument.current === draftId && applied?.created?.length)
+        setCreatedParameters(applied.created);
     } catch (e) {
       if (refreshFlight.current) await refreshFlight.current;
       if (doc.current === id) {
@@ -929,6 +935,8 @@ export function App() {
             <ParameterList
               key={lastDocument.current}
               parameters={model?.parameters || []}
+              modelTree={model?.modelTree}
+              createdParameters={createdParameters}
               documentId={model?.documentId ?? undefined}
               onDelete={(parameter) => void deleteParameter(parameter)}
               onCleanup={() => {

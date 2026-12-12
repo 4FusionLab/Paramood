@@ -1333,6 +1333,82 @@ def test_favorite_checks_identity_and_expected_state(adapter_module):
     ) == {'favorite': False}
 
 
+def test_custom_parameters_with_unavailable_native_tokens_resolve_by_owner_and_id(adapter_module):
+    adapter, params = make_adapter(adapter_module)
+
+    class CustomParameter(SimpleNamespace):
+        id = 'length'
+        isValid = True
+        objectType = 'adsk::fusion::CustomFeatureParameter'
+
+        @property
+        def entityToken(self):
+            raise RuntimeError('2 : InternalValidationError : Utils::referenceKey')
+
+    class CustomFeature(SimpleNamespace):
+        isValid = True
+        objectType = 'adsk::fusion::CustomFeature'
+
+    adapter_module.adsk.fusion.CustomFeatureParameter = SimpleNamespace(
+        cast=lambda value: value if isinstance(value, CustomParameter) else None
+    )
+    adapter_module.adsk.fusion.CustomFeature = SimpleNamespace(
+        cast=lambda value: value if isinstance(value, CustomFeature) else None
+    )
+    owners = {}
+
+    def make_parameter(name, owner_token, index, owner_property):
+        owner = CustomFeature(
+            entityToken=owner_token, name='Perfora', timelineObject=SimpleNamespace(index=index)
+        )
+        parameter = CustomParameter(
+            name=name,
+            expression='10 mm',
+            unit='mm',
+            value=1.0,
+            comment='',
+            isFavorite=False,
+            dependentParameters=[],
+            dependencyParameters=[],
+            **{owner_property: owner},
+        )
+        owner.parameters = SimpleNamespace(
+            itemById=lambda parameter_id: parameter if parameter_id == parameter.id else None
+        )
+        owners[owner_token] = owner
+        params.entries[name] = parameter
+        return parameter
+
+    first = make_parameter('d1', 'first-owner', 1, 'createdBy')
+    second = make_parameter('d2', 'second-owner', 0, 'parentCustomFeature')
+    make_parameter('d3', 'unknown-owner', 2, 'unsupportedOwner')
+    design = adapter._design()
+    design.userParameters = Parameters()
+    design.findEntityByToken = lambda token: [owners[token]] if token in owners else []
+    adapter._document = SimpleNamespace(name='Design')
+    adapter._design = lambda: design
+
+    state = adapter.state()
+    tokens = {row['name']: row['entityToken'] for row in state['parameters']}
+    feature_ids = [row['modelFeatureId'] for row in state['parameters'] if 'modelFeatureId' in row]
+    assert [feature['id'] for feature in state['modelTree']['features']] == feature_ids[::-1]
+    assert feature_ids[0] != feature_ids[1]
+    assert set(tokens) == {'d1', 'd2', 'd3'}
+    assert tokens['d3'] == ''
+    assert tokens['d1'] and tokens['d2'] and tokens['d1'] != tokens['d2']
+    payload = {'name': 'd1', 'expected': False, 'favorite': True}
+    with pytest.raises(adapter_module.BridgeError) as error:
+        adapter.request('parameters.favorite', {**payload, 'entityToken': tokens['d2']})
+    assert error.value.code == 'CONFLICT'
+    assert not first.isFavorite
+    assert not second.isFavorite
+    assert adapter.request('parameters.favorite', {**payload, 'entityToken': tokens['d1']}) == {
+        'favorite': True
+    }
+    assert first.isFavorite
+    assert not second.isFavorite
+
+
 def test_text_adapter_uses_text_value_and_preserves_expression(adapter_module, monkeypatch):
     adapter, params = make_adapter(adapter_module)
     adapter_module.adsk.fusion.ParameterValueTypes = SimpleNamespace(

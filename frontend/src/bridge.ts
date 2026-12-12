@@ -14,6 +14,16 @@ export interface Parameter {
   valueExpression?: string | null;
   configured?: boolean;
   unused?: boolean;
+  modelComponentId?: string;
+  modelFeatureId?: string;
+}
+export interface ModelParameterTree {
+  components: { id: string; parentId: string | null; name: string }[];
+  features: { id: string; componentId: string | null; name: string }[];
+}
+export interface ApplyResult {
+  created: string[];
+  updated: string[];
 }
 export interface ModelState {
   draftId?: string;
@@ -23,6 +33,7 @@ export interface ModelState {
   defaultLengthUnit?: string;
   unitsSnapshotToken?: string;
   parameters: Parameter[];
+  modelTree?: ModelParameterTree;
   variants?: Variant[];
   activeVariantId?: string | null;
   variantsToken?: string;
