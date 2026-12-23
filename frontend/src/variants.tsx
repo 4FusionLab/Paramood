@@ -1,3 +1,4 @@
+import { useTranslation } from './i18n';
 import { useEffect, useRef, useState } from 'preact/hooks';
 import { Check, ChevronDown, Pencil, Plus, Search } from 'lucide-preact';
 import type { ModelState, Variant } from './bridge';
@@ -12,6 +13,7 @@ type Props = {
   onAction: (action: Action, payload: Record<string, unknown>) => Promise<boolean>;
 };
 export function VariantsControl({ model, disabled, error, onAction }: Props) {
+  const t = useTranslation();
   const [open, setOpen] = useState(false);
   const [filter, setFilter] = useState('');
   const [editor, setEditor] = useState<{ create: boolean; session: number } | null>(null);
@@ -90,15 +92,15 @@ export function VariantsControl({ model, disabled, error, onAction }: Props) {
       <button
         ref={trigger}
         class={`variant-trigger ${active ? 'has-variant' : ''}`}
-        aria-label={`Variants: ${active?.name || 'Free'}`}
+        aria-label={t('Variants: {name}', { name: active?.name || t('Free') })}
         aria-expanded={open}
         aria-controls="variants-menu"
         disabled={unavailable}
         title={
           model.variantsError ||
           (active
-            ? `Changes in Paramood update ${active.name} automatically`
-            : 'Switch or manage variants')
+            ? t('Changes in Paramood update {name} automatically', { name: active.name })
+            : t('Switch or manage variants'))
         }
         onClick={() => {
           positionMenu();
@@ -116,7 +118,7 @@ export function VariantsControl({ model, disabled, error, onAction }: Props) {
           }
         }}
       >
-        <span>{active?.name || 'Free'}</span>
+        <span>{active?.name || t('Free')}</span>
         <ChevronDown size={13} />
       </button>
       <Presence show={open}>
@@ -125,7 +127,7 @@ export function VariantsControl({ model, disabled, error, onAction }: Props) {
             id="variants-menu"
             class="variants-menu"
             style={menuPosition}
-            aria-label="Variants"
+            aria-label={t('Variants')}
             onKeyDown={(event) => {
               if (event.key === 'Escape') {
                 setOpen(false);
@@ -155,16 +157,26 @@ export function VariantsControl({ model, disabled, error, onAction }: Props) {
           >
             <div class="variant-menu-heading">
               <div>
-                <strong>Variants</strong>
+                <strong>{t('Variants')}</strong>
                 <small>
-                  {parameterCount} parameter{parameterCount === 1 ? '' : 's'}
-                  {featureCount > 0 && ` · ${featureCount} feature${featureCount === 1 ? '' : 's'}`}
+                  {t(parameterCount === 1 ? '{count} parameter' : '{count} parameters', {
+                    count: parameterCount,
+                  })}
+                  {featureCount > 0 && (
+                    <>
+                      {' '}
+                      ·{' '}
+                      {t(featureCount === 1 ? '{count} feature' : '{count} features', {
+                        count: featureCount,
+                      })}
+                    </>
+                  )}
                 </small>
               </div>
               <button
                 class="icon"
-                aria-label="Edit variants"
-                title="Edit variants"
+                aria-label={t('Edit variants')}
+                title={t('Edit variants')}
                 disabled={disabled}
                 onClick={() => edit()}
               >
@@ -184,16 +196,16 @@ export function VariantsControl({ model, disabled, error, onAction }: Props) {
             >
               <span class="variant-check">{!active && <Check size={14} />}</span>
               <span>
-                <strong>Free</strong>
-                <small>Edit without updating a variant</small>
+                <strong>{t('Free')}</strong>
+                <small>{t('Edit without updating a variant')}</small>
               </span>
             </button>
             {variants.length > 5 && (
               <label class="variant-search">
                 <Search size={13} />
                 <input
-                  aria-label="Find variant"
-                  placeholder="Find variant…"
+                  aria-label={t('Find variant')}
+                  placeholder={t('Find variant…')}
                   value={filter}
                   onInput={(event) => setFilter(event.currentTarget.value)}
                 />
@@ -219,7 +231,7 @@ export function VariantsControl({ model, disabled, error, onAction }: Props) {
                       <strong>{variant.name}</strong>
                       {(variant.parameters.some((parameter) => parameter.missing) ||
                         variant.features?.some((feature) => feature.missing)) && (
-                        <small>Needs attention</small>
+                        <small>{t('Needs attention')}</small>
                       )}
                     </span>
                   </button>
@@ -227,17 +239,18 @@ export function VariantsControl({ model, disabled, error, onAction }: Props) {
               ))}
               {!variants.length && (
                 <p class="variants-empty">
-                  Save parameter values as a variant to switch between model sizes or
-                  configurations.
+                  {t(
+                    'Save parameter values as a variant to switch between model sizes or configurations.',
+                  )}
                 </p>
               )}
               {!!variants.length && !matching.length && (
-                <p class="variants-empty">No matching variants.</p>
+                <p class="variants-empty">{t('No matching variants.')}</p>
               )}
             </div>
             <button class="variant-create" disabled={disabled} onClick={() => edit(true)}>
               <Plus size={14} />
-              Create variant
+              {t('Create variant')}
             </button>
           </div>
         )}

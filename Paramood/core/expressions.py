@@ -139,7 +139,7 @@ def _assignment(item: str) -> tuple[str, str, str]:
 
 
 def normalize_expression(expression: str, names) -> str:
-    """Resolve virtual paths only when the exact flat parameter is available."""
+    """Resolve virtual paths and canonicalize decimal literals outside quoted text."""
     available = set(names)
 
     def replace(match):
@@ -148,7 +148,11 @@ def normalize_expression(expression: str, names) -> str:
             raise ExpressionError('Unknown parameter: ' + match.group())
         return name
 
-    return map_code(normalize_literals(expression), lambda code: _DOTTED.sub(replace, code))
+    def normalize(code):
+        # Fusion adds a leading zero when it stores expressions such as .2 mm.
+        return re.sub(r'(?<![\w.])\.(?=[0-9])', '0.', _DOTTED.sub(replace, code))
+
+    return map_code(normalize_literals(expression), normalize)
 
 
 @dataclass(frozen=True)

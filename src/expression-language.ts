@@ -135,6 +135,10 @@ export function expressionDiagnostics(
   text: string,
   known: ReadonlyMap<string, string>,
   batch = false,
+  translate: (source: string, values?: Record<string, string | number>) => string = (
+    source,
+    values,
+  ) => source.replace(/\{(\w+)\}/g, (placeholder, key) => String(values?.[key] ?? placeholder)),
 ): ExpressionDiagnostic[] {
   const tokens = expressionTokens(text),
     result: ExpressionDiagnostic[] = [];
@@ -163,7 +167,7 @@ export function expressionDiagnostics(
     } else if (t.value === ')') {
       const call = stack.pop();
       if (!call) {
-        error(t, 'parenthesis', 'Unexpected closing parenthesis.');
+        error(t, 'parenthesis', translate('Unexpected closing parenthesis.'));
         continue;
       }
       const fn = functionByName.get(call.name);
@@ -173,7 +177,12 @@ export function expressionDiagnostics(
           error(
             call.token,
             'arity',
-            `${fn.name} expects ${fn.arity} argument${fn.arity === 1 ? '' : 's'}; received ${count}.`,
+            translate(
+              fn.arity === 1
+                ? '{name} expects {count} argument; received {received}.'
+                : '{name} expects {count} arguments; received {received}.',
+              { name: fn.name, count: fn.arity, received: count },
+            ),
           );
         // Infer simple arguments only. Composite expressions are validated by Fusion at Preview.
         const args: ExpressionToken[][] = [[]];
@@ -192,7 +201,11 @@ export function expressionDiagnostics(
             ((arg.type === 'unitless' && dim !== 'unitless') ||
               (arg.type === 'angle' && !['angle', 'unitless'].includes(dim)))
           )
-            error(args[n][0], 'dimension', `${arg.name} requires ${arg.type}.`);
+            error(
+              args[n][0],
+              'dimension',
+              translate('{name} requires {type}.', { name: arg.name, type: translate(arg.type) }),
+            );
         });
         if (
           ['min', 'max'].includes(fn.name) &&
@@ -201,7 +214,7 @@ export function expressionDiagnostics(
           dimensions[0] !== dimensions[1] &&
           !dimensions.includes('unitless')
         )
-          error(call.token, 'dimension', 'Arguments must have matching dimensions.');
+          error(call.token, 'dimension', translate('Arguments must have matching dimensions.'));
         if (
           fn.name === 'if' &&
           dimensions[1] &&
@@ -213,13 +226,13 @@ export function expressionDiagnostics(
           error(
             call.token,
             'dimension',
-            'Conditional branches must have matching types and dimensions.',
+            translate('Conditional branches must have matching types and dimensions.'),
           );
       }
     } else if (t.value === ';' && stack.length) stack.at(-1)!.count++;
     else if (t.value === ',' && stack.length)
-      error(t, 'separator', 'Separate function arguments with a semicolon (;).');
-    else if (t.value === '!=') error(t, 'operator', 'Use <> for not equal.');
+      error(t, 'separator', translate('Separate function arguments with a semicolon (;).'));
+    else if (t.value === '!=') error(t, 'operator', translate('Use <> for not equal.'));
     if (t.kind !== 'identifier') continue;
     const native = t.value.replace(/\./g, '_');
     const isTarget =
@@ -227,14 +240,18 @@ export function expressionDiagnostics(
       (next && ['+', '-', '*', '/'].includes(next.value) && tokens[i + 2]?.value === '=');
     if (isTarget && batch) {
       if (constantByName.has(t.value) || functionByName.has(t.value))
-        error(t, 'reserved', 'This name is reserved by Fusion.');
+        error(t, 'reserved', translate('This name is reserved by Fusion.'));
       continue;
     }
     if (next?.value === '(') {
       if (constantByName.has(t.value))
-        error(t, 'constant', `${t.value} is a constant and cannot be called.`);
+        error(
+          t,
+          'constant',
+          translate('{name} is a constant and cannot be called.', { name: t.value }),
+        );
       else if (!functionByName.has(t.value) && !['not'].includes(t.value))
-        error(t, 'function', `Unknown function: ${t.value}.`);
+        error(t, 'function', translate('Unknown function: {name}.', { name: t.value }));
       continue;
     }
     if (
@@ -254,9 +271,9 @@ export function expressionDiagnostics(
         to: t.to,
         code: 'unit',
         severity: 'info',
-        message: `Fusion will validate this unit alias: ${t.value}.`,
+        message: translate('Fusion will validate this unit alias: {name}.', { name: t.value }),
       });
-    else error(t, 'parameter', `Unknown parameter: ${t.value}.`);
+    else error(t, 'parameter', translate('Unknown parameter: {name}.', { name: t.value }));
   }
   return result;
 }
@@ -304,7 +321,8 @@ export function incompleteExpression(text: string, knownNames: readonly string[]
   if (!last) return true;
   if (
     last.kind === 'identifier' &&
-    knownNames.some((name) => name !== last.value && name.startsWith(last.value))
+    !knownNames.includes(last.value) &&
+    knownNames.some((name) => name.startsWith(last.value))
   )
     return true;
   if (last.kind === 'string' && !/^(['"])(?:\\.|(?!\1).)*\1$/s.test(last.value)) return true;

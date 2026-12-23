@@ -1,5 +1,6 @@
 import { fusionFunctions, fusionConstants, fusionUnits } from '../../src/expression-catalog';
 import type { Parameter } from './bridge';
+import { translator, type Translate } from './i18n';
 import { hasAssignment, hasDefinitionSeparator } from './expression-syntax';
 
 const numeric = /^[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?$/;
@@ -12,19 +13,24 @@ const reserved = new Set(
   ].map((name) => name.toLowerCase()),
 );
 
-export function prepareInlineEdit(parameter: Parameter, input: string, parameters: Parameter[]) {
+export function prepareInlineEdit(
+  parameter: Parameter,
+  input: string,
+  parameters: Parameter[],
+  t: Translate = translator('en'),
+) {
   const expression = input.trim();
   if (!expression || hasDefinitionSeparator(expression))
-    throw new Error('Enter a single expression.');
+    throw new Error(t('Enter a single expression.'));
   if (parameter.valueType === 'text' || parameter.unit === 'Text') {
     if (hasAssignment(expression))
-      throw new Error('Edit the text expression directly, without an assignment.');
+      throw new Error(t('Edit the text expression directly, without an assignment.'));
     return { text: `${parameter.name}=${expression}` };
   }
   const relative = expression.match(/^([+*/-])\s*=\s*(.*)$/s);
   if (relative) {
     if (!relative[2].trim() || hasAssignment(relative[2]))
-      throw new Error('Enter one expression after the relative operator.');
+      throw new Error(t('Enter one expression after the relative operator.'));
     return { text: `${parameter.name}${relative[1]}=${relative[2].trim()}` };
   }
   if (!hasAssignment(expression)) {
@@ -37,7 +43,7 @@ export function prepareInlineEdit(parameter: Parameter, input: string, parameter
       !parameters.some((item) => item.name.toLowerCase() === nativeName.toLowerCase())
     ) {
       if (!parameter.valueExpression)
-        throw new Error('The current value is unavailable. Refresh and try again.');
+        throw new Error(t('The current value is unavailable. Refresh and try again.'));
       return {
         text: `${expression}=${parameter.valueExpression};${parameter.name}=${expression}`,
         newName: nativeName,
@@ -53,11 +59,11 @@ export function prepareInlineEdit(parameter: Parameter, input: string, parameter
   );
   if (!match && expression.split('=').length === 2) return { text: '', equation: expression };
   if (!match || match[2].includes('='))
-    throw new Error('Enter a new parameter definition, such as x=25.');
+    throw new Error(t('Enter a new parameter definition, such as x=25.'));
   const [, name, rhs] = match;
   const newName = name.replace(/\./g, '_');
   if (parameters.some((item) => item.name.toLowerCase() === newName.toLowerCase()))
-    throw new Error(`Parameter ${newName} already exists. Enter a new name.`);
+    throw new Error(t('Parameter {name} already exists. Enter a new name.', { name: newName }));
   const unit = parameter.unit ? ` ${parameter.unit}` : 'n';
   const value = `${rhs.trim()}${numeric.test(rhs.trim()) ? unit : ''}`;
   return { text: `${name}=${value};${parameter.name}=${name}`, newName };

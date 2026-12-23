@@ -196,6 +196,8 @@ test('native preview waits for complete expressions', () => {
     assert.equal(incompleteExpression(input), true, input);
   for (const input of ['probe=pow(2;3)', 'random()', 'PI', 'min(1;2)', '2+3'])
     assert.equal(incompleteExpression(input), false, input);
+  assert.equal(incompleteExpression('gap_name=gap;', ['gap', 'gap_inner']), false);
+  assert.equal(incompleteExpression('gap_name=ga;', ['gap', 'gap_inner']), true);
 });
 
 test('native quote and symbol units do not start text literals', () => {

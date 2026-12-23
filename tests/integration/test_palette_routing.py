@@ -55,6 +55,202 @@ def test_reply_reaches_only_origin_and_notifications_go_to_all(entry):
     ]
 
 
+def test_state_reports_host_language_and_main_palette_transparency(entry, monkeypatch):
+    sent = []
+
+    def palette(**properties):
+        return SimpleNamespace(
+            isValid=True,
+            sendInfoToHTML=lambda action, data: sent.append(json.loads(data)['data']),
+            **properties,
+        )
+
+    entry._adapter = SimpleNamespace(document_id=None, state=dict)
+    monkeypatch.setattr(entry, 'system_language', lambda: 'fr')
+    entry._palettes = {
+        'parameters': palette(isTransparent=True),
+        'cleanup': palette(),
+    }
+    request = {'requestId': 'state', 'action': 'state.get'}
+    entry._respond('parameters', request)
+    entry._respond('cleanup', request)
+    entry._palettes['parameters'] = palette()
+    entry._respond('parameters', request)
+
+    assert sent == [
+        {'paletteTransparent': True, 'systemLanguage': 'fr'},
+        {'systemLanguage': 'fr'},
+        {'paletteTransparent': False, 'systemLanguage': 'fr'},
+    ]
+
+
+def test_appearance_changes_native_labels_and_reaches_cleanup_without_a_document(
+    entry, monkeypatch
+):
+    sent = []
+    cleanup_events = []
+    entry._adapter = SimpleNamespace(document_id=None)
+    entry._definitions = [
+        SimpleNamespace(id='ParamoodApply'),
+        SimpleNamespace(id='ParamoodShow', name='Paramood'),
+    ]
+    entry._palettes = {
+        'parameters': SimpleNamespace(
+            isValid=True,
+            sendInfoToHTML=lambda action, data: sent.append((action, json.loads(data))),
+        ),
+        'cleanup': SimpleNamespace(
+            isValid=True,
+            name='Paramood-Cleanup',
+            sendInfoToHTML=lambda action, data: cleanup_events.append((action, json.loads(data))),
+        ),
+    }
+    entry._ready_modes.add('cleanup')
+    monkeypatch.setattr(entry, 'system_language', lambda: 'ru')
+
+    def set_appearance(language, color_scheme):
+        appearance = {'language': language, 'colorScheme': color_scheme}
+        args = SimpleNamespace(
+            action='request',
+            data=json.dumps(
+                {
+                    'requestId': 'language',
+                    'action': 'appearance.set',
+                    'payload': appearance,
+                }
+            ),
+        )
+        entry.HtmlHandler('parameters').notify(args)
+        assert args.returnData == 'OK'
+        assert sent[-1] == (
+            'response',
+            {
+                'requestId': 'language',
+                'ok': True,
+                'data': appearance,
+                'documentId': None,
+            },
+        )
+        return appearance
+
+    system = set_appearance('system', 'dark')
+    assert entry._definitions[0].name == 'Применить параметр Paramood'
+    assert entry._definitions[1].name == 'Paramood'
+    assert entry._definitions[1].tooltip == 'Открыть палитру параметров Paramood'
+    assert entry._palettes['cleanup'].name == 'Paramood — Очистка'
+
+    english = set_appearance('en', 'light')
+    assert entry._palettes['cleanup'].name == 'Paramood-Cleanup'
+    assert cleanup_events == [('appearance.changed', system), ('appearance.changed', english)]
+
+    entry._adapter.state = dict
+    entry._respond('cleanup', {'action': 'state.get', 'requestId': 'read'})
+    assert cleanup_events[-1][1]['data'] == {'systemLanguage': 'ru', 'paletteAppearance': english}
+
+
+@pytest.mark.parametrize(
+    ('mode', 'request_id', 'payload'),
+    [
+        ('cleanup', 'appearance', {'language': 'fr', 'colorScheme': 'light'}),
+        ('parameters', None, {'language': 'fr', 'colorScheme': 'system'}),
+        ('parameters', 'appearance', {'language': 'fr', 'colorScheme': 'unknown'}),
+        ('parameters', 'appearance', {'language': [], 'colorScheme': 'dark'}),
+        ('parameters', 'appearance', {'language': 'pl', 'colorScheme': 'dark'}),
+        ('parameters', 'language', []),
+    ],
+)
+def test_appearance_validates_origin_and_payload(entry, mode, request_id, payload):
+    received = []
+    entry._adapter = SimpleNamespace(document_id='doc')
+    entry._palettes[mode] = SimpleNamespace(
+        isValid=True,
+        sendInfoToHTML=lambda action, data: received.append(json.loads(data)),
+    )
+    args = SimpleNamespace(
+        action='request',
+        data=json.dumps({'requestId': request_id, 'action': 'appearance.set', 'payload': payload}),
+    )
+
+    entry.HtmlHandler(mode).notify(args)
+
+    assert args.returnData == 'OK'
+    assert received[0]['requestId'] == request_id
+    assert received[0]['documentId'] == 'doc'
+    assert received[0]['ok'] is False
+    assert received[0]['error']['code'] == 'BAD_REQUEST'
+    assert entry._language == 'en'
+
+
+@pytest.mark.parametrize(
+    ('command', 'count', 'status', 'expected'),
+    [
+        ('SelectCommand', 1, '1 Face | Area : 4354.918 mm^2', '1 Face | Area : 4354.918 mm^2'),
+        ('SelectCommand', 2, '2 selections', '2 selections'),
+        ('SelectCommand', 1, '1 Face | Full Angle : 90.0 deg', '1 Face | Full Angle : 90.0 deg'),
+        ('SelectCommand', 0, 'Unrelated progress', ''),
+        ('Extrude', 1, 'Unrelated progress', ''),
+    ],
+)
+def test_selection_status_request_is_read_only_and_document_scoped(
+    entry, monkeypatch, command, count, status, expected
+):
+    ui = SimpleNamespace(
+        activeCommand=command, activeSelections=SimpleNamespace(count=count), statusMessage=status
+    )
+    adapter = entry.FusionAdapter(SimpleNamespace(userInterface=ui))
+    monkeypatch.setattr(type(adapter), 'document_id', property(lambda self: 'doc'))
+    message = {'requestId': 'read', 'documentId': 'doc', 'action': 'selection.status.get'}
+    assert entry.dispatch(adapter, message)['data'] == {'text': expected}
+    stale = entry.dispatch(adapter, {**message, 'documentId': 'old'})
+    assert stale['error']['code'] == 'STALE_DOCUMENT'
+
+
+def test_selection_status_push_reads_latest_selection_and_targets_main_palette(entry):
+    queued, sent = [], []
+
+    def palette(name):
+        return SimpleNamespace(
+            isValid=True,
+            isVisible=True,
+            sendInfoToHTML=lambda action, data: sent.append((name, action, json.loads(data))),
+        )
+
+    entry._palettes = {'parameters': palette('parameters'), 'cleanup': palette('cleanup')}
+    entry._ready_modes = set(entry._palettes)
+    entry._ui = SimpleNamespace(
+        activeCommand='SelectCommand',
+        activeSelections=SimpleNamespace(count=1),
+        statusMessage='Previous selection',
+    )
+    entry._app = SimpleNamespace(userInterface=entry._ui, fireCustomEvent=queued.append)
+    adapter = entry.FusionAdapter(entry._app)
+    entry._adapter = SimpleNamespace(
+        document_id='doc',
+        selection_status=adapter.selection_status,
+        _variant_timeline_selection=dict,
+    )
+
+    entry.TimelineSelectionChanged().notify(None)
+    assert queued == [entry._SELECTION_STATUS_EVENT]
+    assert sent == [('parameters', 'variants.selection', {})]
+
+    entry._ui.statusMessage = '1 Face | Full Angle : 90.0 deg'
+    entry.PublishSelectionStatus().notify(None)
+    assert sent[-1] == (
+        'parameters',
+        'selection.status',
+        {'documentId': 'doc', 'text': '1 Face | Full Angle : 90.0 deg'},
+    )
+    entry._ui.activeSelections.count = 0
+    entry.PublishSelectionStatus().notify(None)
+    assert sent[-1] == ('parameters', 'selection.status', {'documentId': 'doc', 'text': ''})
+
+    entry._palettes['parameters'].isVisible = False
+    count = len(sent)
+    entry.PublishSelectionStatus().notify(None)
+    assert len(sent) == count
+
+
 @pytest.mark.parametrize('command', ['SketchDimension', 'Extrude', 'SelectCommand'])
 @pytest.mark.parametrize('selection_available', [True, False])
 @pytest.mark.parametrize(
@@ -357,7 +553,7 @@ def test_same_request_id_routes_to_origin(entry, monkeypatch):
     monkeypatch.setattr(
         entry,
         'dispatch',
-        lambda adapter, msg: {'requestId': msg['requestId'], 'ok': True, 'data': msg['action']},
+        lambda adapter, msg: {'requestId': msg['requestId'], 'ok': True, 'data': {}},
     )
     for mode in ('calculator', 'parameters'):
         args = SimpleNamespace(
@@ -508,8 +704,25 @@ def test_palette_titles_identify_each_tool(entry):
     assert entry._TITLES == {'parameters': 'Paramood', 'cleanup': 'Paramood-Cleanup'}
 
 
-@pytest.mark.parametrize('mode,expected', [('parameters', False), ('cleanup', True)])
-def test_close_button_only_on_cleanup(entry, monkeypatch, mode, expected):
+@pytest.mark.parametrize(
+    ('mode', 'transparency', 'viewport_height', 'expected_calls'),
+    [
+        ('parameters', 'supported', 883, [('transparent', False, (False, 425, 883))]),
+        ('parameters', 'supported', None, [('transparent', False, (False, 425, 260))]),
+        ('parameters', 'supported', 0, [('transparent', False, (False, 425, 260))]),
+        ('parameters', 'legacy', 883, [('ordinary', False, (425, 260, True))]),
+        (
+            'parameters',
+            'unavailable',
+            883,
+            [('transparent', False, (False, 425, 883)), ('ordinary', False, (425, 260, True))],
+        ),
+        ('cleanup', 'supported', 883, [('ordinary', False, (359, 449, True))]),
+    ],
+)
+def test_transparent_host_only_for_main_palette(
+    entry, monkeypatch, mode, transparency, viewport_height, expected_calls
+):
     calls = []
 
     class Palette:
@@ -530,26 +743,54 @@ def test_close_button_only_on_cleanup(entry, monkeypatch, mode, expected):
             return Palette() if identifier == 'ActivityFeedPalette' else None
 
         def add(self, *args):
-            calls.append(args)
+            calls.append(('ordinary', args[4], args[6:]))
             return Palette()
 
-    entry._ui = SimpleNamespace(palettes=Palettes())
+    def add_transparent(*args):
+        calls.append(('transparent', args[4], args[6:]))
+        if transparency == 'supported':
+            return Palette()
+        return None
+
+    palettes = Palettes()
+    if transparency != 'legacy':
+        palettes.addTransparent = add_transparent
+    entry._ui = SimpleNamespace(palettes=palettes)
+    viewport = SimpleNamespace(height=viewport_height) if viewport_height is not None else None
+    entry._app = SimpleNamespace(activeViewport=viewport)
     entry._palettes = {}
     monkeypatch.setattr(entry.os.path, 'isfile', lambda path: True)
     monkeypatch.setattr(entry, '_listen', lambda event, handler: None)
     entry.adsk.core.PaletteDockingStates = SimpleNamespace(PaletteDockStateRight=4)
     entry._show_palette(mode)
-    assert calls[0][4] is expected
+    assert calls == expected_calls
     if mode == 'parameters':
         assert entry._palettes[mode].dockingState == 4
         assert entry._palettes[mode].isDockedInCanvas is True
 
 
+def test_reopening_main_palette_keeps_manual_dimensions(entry):
+    palette = SimpleNamespace(isValid=True, isVisible=False, width=447, height=610)
+    requested_ids = []
+
+    def find_palette(identifier):
+        requested_ids.append(identifier)
+        return palette
+
+    entry._ui = SimpleNamespace(palettes=SimpleNamespace(itemById=find_palette))
+
+    assert entry._show_palette('parameters') is palette
+    assert requested_ids == ['ParamoodParameters']
+    assert palette.isVisible
+    assert (palette.width, palette.height) == (447, 610)
+
+
 def test_external_command_end_refreshes_palette_without_invalidating_document(entry, monkeypatch):
     events = []
     monkeypatch.setattr(entry, '_broadcast', lambda action, data: events.append((action, data)))
+    monkeypatch.setattr(entry, '_queue_selection_status', lambda: events.append(('selection', {})))
     entry.ExternalCommandEnded().notify(SimpleNamespace(commandId='ChangeParametersCommand'))
-    assert events == [('state.changed', {})]
+    assert events == [('state.changed', {}), ('selection', {})]
     events.clear()
     entry.ExternalCommandEnded().notify(SimpleNamespace(commandId='SelectCommand'))
     entry.ExternalCommandEnded().notify(SimpleNamespace(commandId='ParamoodApply'))
@@ -583,6 +824,24 @@ def test_cleanup_entry_opens_preview_palette(entry, monkeypatch):
     )
     assert shown == ['cleanup']
     assert sent[0]['ok'] is True
+
+
+@pytest.mark.parametrize('document_id', ['doc', None, 'stale'])
+def test_cleanup_header_closes_current_palette_only(entry, monkeypatch, document_id):
+    sent = []
+    cleanup = SimpleNamespace(isVisible=True)
+    entry._palettes = {'cleanup': cleanup}
+    entry._desired_visibility['cleanup'] = True
+    entry._adapter = SimpleNamespace(document_id='doc')
+    monkeypatch.setattr(entry, '_send', lambda mode, action, payload: sent.append(payload))
+    message = {'requestId': 'r', 'action': 'cleanup.close', 'documentId': document_id}
+    entry.HtmlHandler('cleanup').notify(
+        SimpleNamespace(action='request', data=json.dumps(message), returnData='')
+    )
+    closed = document_id != 'stale'
+    assert sent[0]['ok'] is closed
+    assert cleanup.isVisible is not closed
+    assert entry._desired_visibility['cleanup'] is not closed
 
 
 def test_group_rename_always_starts_a_command_instead_of_direct_apply(entry, monkeypatch):
@@ -757,6 +1016,43 @@ def _native_payload(action):
     if action == 'parameters.rename':
         return {**identity, 'expression': '10 mm', 'unit': 'mm', 'newName': 'tray_height'}
     return {**identity, 'expected': False, 'favorite': True}
+
+
+def test_switch_to_parametric_replies_when_fusion_reenters_command_events(
+    native_transaction, entry
+):
+    model = native_transaction
+    model.ui.activeCommand = 'SelectCommand'
+    model.ui.selection_available = False
+    model.adapter.is_sketch_edit = lambda: False
+    identity = model.adapter.document_id
+    reentrant = SimpleNamespace(executeFailed=False, executeFailedMessage='')
+
+    class DirectDesign(SimpleNamespace):
+        @property
+        def designType(self):
+            return self.design_type
+
+        @designType.setter
+        def designType(self, value):
+            self.design_type = value
+            entry.ApplyDestroy().notify(None)
+            entry.ApplyExecute().notify(reentrant)
+
+    values = vars(model.design).copy()
+    values.pop('designType', None)
+    model.app.activeProduct = design = DirectDesign(**values, design_type=0)
+
+    response = model.request('document.switchToParametric', {}, requestId='switch')
+
+    assert design.designType == 1
+    assert not reentrant.executeFailed
+    assert model.responses == [
+        {'requestId': 'switch', 'documentId': identity, 'ok': True, 'data': {}}
+    ]
+    assert response == model.responses[0]
+    assert model.events == ['transaction.start', 'transaction.commit']
+    assert entry._pending is None
 
 
 @pytest.mark.parametrize('action', ['parameters.rename', 'parameters.favorite'])

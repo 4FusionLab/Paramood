@@ -1,3 +1,4 @@
+import { useTranslation } from './i18n';
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'preact/hooks';
 import { Fragment } from 'preact';
 import { GripVertical, Plus, X, Copy, Trash2 } from 'lucide-preact';
@@ -43,7 +44,7 @@ type CellEdit = {
 };
 type CellPreview = { expression: string; newParameters: Parameter[] };
 
-function unusedName(rows: TableRow[], base = 'Variant') {
+function unusedName(rows: TableRow[], base: string) {
   let name = base,
     n = 2;
   while (rows.some((r) => r.name.trim().toLocaleLowerCase() === name.toLocaleLowerCase()))
@@ -52,9 +53,11 @@ function unusedName(rows: TableRow[], base = 'Variant') {
 }
 
 export function VariantTable({ model, create, disabled, error, onSave, onClose }: Props) {
+  const t = useTranslation();
   const [draft, setDraft] = useState<TableDraft>(() => {
     const result = tableDraft(model);
-    if (create) result.rows.push(newRow(model, result.columns, unusedName(result.rows)));
+    if (create)
+      result.rows.push(newRow(model, result.columns, unusedName(result.rows, t('Variant'))));
     return result;
   });
   const [dirty, setDirty] = useState(create);
@@ -103,7 +106,7 @@ export function VariantTable({ model, create, disabled, error, onSave, onClose }
     tokens.current.variantsToken !== model.variantsToken ||
     tokens.current.snapshotToken !== model.variantSnapshotToken;
   const unavailable = disabled || stale;
-  const problem = tableProblem(draft);
+  const problem = tableProblem(draft, t);
   const completionParameters = useMemo(() => {
     const row = draft.rows.find((r) => r.key === editingCell?.rowKey);
     return row ? cellParameters(row) : model.parameters;
@@ -112,11 +115,9 @@ export function VariantTable({ model, create, disabled, error, onSave, onClose }
   useEffect(() => {
     const element = dialog.current!;
     const target = create
-      ? element.querySelector<HTMLInputElement>('[aria-label="Variant name"]')
-      : element.querySelector<HTMLButtonElement>('[aria-label="Close variant editor"]');
-    (
-      target ?? element.querySelector<HTMLButtonElement>('[aria-label="Close variant editor"]')
-    )?.focus();
+      ? element.querySelector<HTMLInputElement>('[data-variant-name-input]')
+      : element.querySelector<HTMLButtonElement>('[data-variant-close]');
+    (target ?? element.querySelector<HTMLButtonElement>('[data-variant-close]'))?.focus();
     return () => {
       cellGeneration.current++;
       pickGeneration.current++;
@@ -137,7 +138,9 @@ export function VariantTable({ model, create, disabled, error, onSave, onClose }
       );
       if (!added.length) return current;
       setDirty(true);
-      setAnnouncement(`Added ${added.map((f) => f.name).join(', ')} to the configured set.`);
+      setAnnouncement(
+        t('Added {names} to the configured set.', { names: added.map((f) => f.name).join(', ') }),
+      );
       return {
         ...current,
         columns: [
@@ -190,7 +193,7 @@ export function VariantTable({ model, create, disabled, error, onSave, onClose }
   }
   function addVariant() {
     afterCell((current) => {
-      const added = newRow(model, current.columns, unusedName(current.rows));
+      const added = newRow(model, current.columns, unusedName(current.rows, t('Variant')));
       change({ ...current, rows: [...current.rows, added] });
       originalName.current = added.name;
       setRenaming(added.key);
@@ -204,7 +207,7 @@ export function VariantTable({ model, create, disabled, error, onSave, onClose }
         ...row,
         id: undefined,
         key: crypto.randomUUID(),
-        name: unusedName(current.rows, `${row.name} copy`),
+        name: unusedName(current.rows, t('{name} copy', { name: row.name })),
         parameters: row.parameters.map((p) => ({ ...p })),
         features: row.features?.map((f) => ({ ...f })),
       };
@@ -254,7 +257,7 @@ export function VariantTable({ model, create, disabled, error, onSave, onClose }
       try {
         const parameters = cellParameters(row);
         const target = parameters.find((p) => p.name === parameter.name)!;
-        const prepared = prepareInlineEdit(target, edit.value, parameters);
+        const prepared = prepareInlineEdit(target, edit.value, parameters, t);
         const result = await request<CellPreview>(
           'variants.cell.preview',
           {
@@ -367,7 +370,12 @@ export function VariantTable({ model, create, disabled, error, onSave, onClose }
     if (axis === 'rows') change({ ...draft, rows: moveItem(draft.rows, from, to) });
     else change({ ...draft, columns: moveItem(draft.columns, from, to) });
     setAnnouncement(
-      `${axis === 'rows' ? 'Variant' : 'Parameter or feature'} moved to position ${to + 1}.`,
+      t(
+        axis === 'rows'
+          ? 'Variant moved to position {number}.'
+          : 'Parameter or feature moved to position {number}.',
+        { number: to + 1 },
+      ),
     );
   }
   useLayoutEffect(() => {
@@ -491,8 +499,8 @@ export function VariantTable({ model, create, disabled, error, onSave, onClose }
         class="table-drag-handle"
         draggable={false}
         disabled={unavailable}
-        aria-label={`Reorder ${name}`}
-        title="Drag to reorder; Alt + arrow keys to move"
+        aria-label={t('Reorder {name}', { name })}
+        title={t('Drag to reorder; Alt + arrow keys to move')}
         onDragStart={(event) => event.preventDefault()}
         onPointerDown={(event) => {
           if (unavailable || event.button !== 0 || event.isPrimary === false) return;
@@ -540,9 +548,9 @@ export function VariantTable({ model, create, disabled, error, onSave, onClose }
         ].join(' ')}
       >
         {column.missing || parameter?.missing || feature?.missing ? (
-          <span class="error">Missing from model</span>
+          <span class="error">{t('Missing from model')}</span>
         ) : missingCell ? (
-          <span class="error">Unavailable</span>
+          <span class="error">{t('Unavailable')}</span>
         ) : column.kind === 'parameter' ? (
           editingCell?.rowKey === r.key && editingCell.token === column.entityToken ? (
             <ExpressionEditor
@@ -551,7 +559,7 @@ export function VariantTable({ model, create, disabled, error, onSave, onClose }
               floatingTooltips
               singleLine
               label={`${r.name} / ${column.name}`}
-              hint="Expression"
+              hint={t('Expression')}
               parameters={completionParameters}
               currentTarget={column.name}
               batch={hasAssignment(editingCell.value)}
@@ -585,10 +593,13 @@ export function VariantTable({ model, create, disabled, error, onSave, onClose }
         ) : (
           <input
             type="checkbox"
-            aria-label={`${r.name} / ${column.name} enabled`}
+            aria-label={t('{variant} / {feature} enabled', {
+              variant: r.name,
+              feature: column.name,
+            })}
             checked={feature!.enabled}
             disabled={unavailable}
-            title={feature!.enabled ? 'Enabled' : 'Suppressed'}
+            title={t(feature!.enabled ? 'Enabled' : 'Suppressed')}
             onChange={(event) => {
               const enabled = event.currentTarget.checked;
               change({
@@ -615,7 +626,8 @@ export function VariantTable({ model, create, disabled, error, onSave, onClose }
       <div class="variant-row-heading">
         {renaming === r.key ? (
           <input
-            aria-label="Variant name"
+            data-variant-name-input
+            aria-label={t('Variant name')}
             maxLength={120}
             disabled={unavailable}
             value={r.name}
@@ -655,9 +667,9 @@ export function VariantTable({ model, create, disabled, error, onSave, onClose }
         ) : (
           <button
             class="variant-table-name"
-            title="Click to rename"
+            title={t('Click to rename')}
             disabled={unavailable}
-            aria-label={`Rename ${r.name}`}
+            aria-label={t('Rename {name}', { name: r.name })}
             onMouseDown={(event) => event.preventDefault()}
             onClick={() =>
               afterCell(() => {
@@ -666,18 +678,18 @@ export function VariantTable({ model, create, disabled, error, onSave, onClose }
               })
             }
           >
-            {r.name || 'Unnamed variant'}
+            {r.name || t('Unnamed variant')}
           </button>
         )}
         {r.id && r.id === model.activeVariantId && (
-          <small class="variant-active-label">Active</small>
+          <small class="variant-active-label">{t('Active')}</small>
         )}
         <div class="variant-row-actions">
           {handle('rows', index, r.name)}
           <button
             class="icon"
-            title="Duplicate variant"
-            aria-label={`Duplicate ${r.name}`}
+            title={t('Duplicate variant')}
+            aria-label={t('Duplicate {name}', { name: r.name })}
             onMouseDown={(event) => event.preventDefault()}
             disabled={unavailable}
             onClick={() => duplicateVariant(r)}
@@ -686,8 +698,8 @@ export function VariantTable({ model, create, disabled, error, onSave, onClose }
           </button>
           <button
             class="icon"
-            title="Delete variant"
-            aria-label={`Delete ${r.name}`}
+            title={t('Delete variant')}
+            aria-label={t('Delete {name}', { name: r.name })}
             onMouseDown={(event) => event.preventDefault()}
             disabled={unavailable}
             onClick={() =>
@@ -718,7 +730,13 @@ export function VariantTable({ model, create, disabled, error, onSave, onClose }
               {part}
             </Fragment>
           ))}
-          <small>{column.kind === 'feature' ? 'Enabled' : column.unit || 'Unitless'}</small>
+          <small>
+            {column.kind === 'feature'
+              ? t('Enabled')
+              : column.unit === 'Text'
+                ? t('Text')
+                : column.unit || t('Unitless')}
+          </small>
         </span>
       </div>
     );
@@ -807,10 +825,11 @@ export function VariantTable({ model, create, disabled, error, onSave, onClose }
         }}
       >
         <div class="variant-dialog-header">
-          <h2 id="variant-table-title">Configure variants</h2>
+          <h2 id="variant-table-title">{t('Configure variants')}</h2>
           <button
             class="icon"
-            aria-label="Close variant editor"
+            data-variant-close
+            aria-label={t('Close variant editor')}
             onMouseDown={(event) => event.preventDefault()}
             onClick={close}
             disabled={disabled}
@@ -825,17 +844,17 @@ export function VariantTable({ model, create, disabled, error, onSave, onClose }
             onMouseDown={(event) => event.preventDefault()}
             onClick={() => afterCell(() => setPicker(!picker))}
           >
-            Configure · {draft.columns.length}
+            {t('Configure · {count}', { count: draft.columns.length })}
           </button>
-          <span>{draft.rows.length} variants</span>
+          <span>{t('{count} variants', { count: draft.rows.length })}</span>
         </div>
         {picker && (
-          <section class="variant-table-picker" aria-label="Configured items for this model">
-            <strong>Parameters and features for all variants</strong>
+          <section class="variant-table-picker" aria-label={t('Configured items for this model')}>
+            <strong>{t('Parameters and features for all variants')}</strong>
             <input
               type="search"
-              aria-label="Find configured items"
-              placeholder="Find parameter or feature…"
+              aria-label={t('Find configured items')}
+              placeholder={t('Find parameter or feature…')}
               value={filter}
               onInput={(event) => setFilter(event.currentTarget.value)}
             />
@@ -865,17 +884,19 @@ export function VariantTable({ model, create, disabled, error, onSave, onClose }
                   );
               }}
             />
-            <strong class="table-feature-heading">Timeline features</strong>
+            <strong class="table-feature-heading">{t('Timeline features')}</strong>
             <button
               disabled={unavailable}
               aria-pressed={picking}
               onClick={() => void togglePicking()}
             >
-              {picking ? 'Done picking' : 'Pick from timeline'}
+              {t(picking ? 'Done picking' : 'Pick from timeline')}
             </button>
             {picking && (
               <p class="variant-editor-hint">
-                Click features in the Fusion timeline to add them. Nothing is applied until Save.
+                {t(
+                  'Click features in the Fusion timeline to add them. Nothing is applied until Save.',
+                )}
               </p>
             )}
             {pickError && (
@@ -889,7 +910,7 @@ export function VariantTable({ model, create, disabled, error, onSave, onClose }
                 <label class="table-feature-option" key={f.entityToken}>
                   <input
                     type="checkbox"
-                    aria-label={`Include feature ${f.name}`}
+                    aria-label={t('Include feature {name}', { name: f.name })}
                     checked={draft.columns.some(
                       (c) => c.kind === 'feature' && c.entityToken === f.entityToken,
                     )}
@@ -905,19 +926,22 @@ export function VariantTable({ model, create, disabled, error, onSave, onClose }
                 </label>
               ))}
             {!model.timelineFeatures?.length && (
-              <p class="variant-editor-hint">No supported parametric features in the timeline.</p>
+              <p class="variant-editor-hint">
+                {t('No supported parametric features in the timeline.')}
+              </p>
             )}
             {missing.map((c) => (
               <div class="table-feature-option" key={columnKey(c)}>
-                <span class="error">Missing: {c.name}</span>
+                <span class="error">{t('Missing: {name}', { name: c.name })}</span>
                 <button disabled={unavailable} onClick={() => toggleColumn(c, false)}>
-                  Remove from set
+                  {t('Remove from set')}
                 </button>
               </div>
             ))}
             <p class="variant-editor-hint">
-              New items use current model values for all variants. Removing an item keeps it in the
-              model.
+              {t(
+                'New items use current model values for all variants. Removing an item keeps it in the model.',
+              )}
             </p>
             <button
               onClick={() => {
@@ -925,28 +949,28 @@ export function VariantTable({ model, create, disabled, error, onSave, onClose }
                 stopPicking();
               }}
             >
-              Done
+              {t('Done')}
             </button>
           </section>
         )}
         {stale && (
           <div class="variant-editor-error error" role="alert">
-            The model changed. Your draft is preserved.{' '}
+            {t('The model changed. Your draft is preserved.')}{' '}
             <button disabled={disabled} onClick={() => (dirty ? setConfirmReload(true) : reload())}>
-              Reload from model
+              {t('Reload from model')}
             </button>
           </div>
         )}
         {confirmReload && (
           <div class="variant-delete-confirm">
-            <span>Replace your unsaved table with the current model data?</span>
-            <button onClick={() => setConfirmReload(false)}>Keep editing</button>
-            <button onClick={reload}>Replace draft</button>
+            <span>{t('Replace your unsaved table with the current model data?')}</span>
+            <button onClick={() => setConfirmReload(false)}>{t('Keep editing')}</button>
+            <button onClick={reload}>{t('Replace draft')}</button>
           </div>
         )}
         {!draft.columns.length && (
           <p class="variants-empty">
-            Choose the parameters and timeline features this model will configure.
+            {t('Choose the parameters and timeline features this model will configure.')}
           </p>
         )}
         <div class="variant-table-scroll">
@@ -959,7 +983,7 @@ export function VariantTable({ model, create, disabled, error, onSave, onClose }
           >
             <thead>
               <tr>
-                <th scope="col">Variant</th>
+                <th scope="col">{t('Variant')}</th>
                 {draft.columns.map((column, index) => (
                   <th scope="col" key={columnKey(column)} {...dropProps('columns', index)}>
                     {columnHeader(column, index)}
@@ -978,9 +1002,13 @@ export function VariantTable({ model, create, disabled, error, onSave, onClose }
                     <tr class="variant-delete-row">
                       <td colSpan={draft.columns.length + 1}>
                         <div role="alert" class="variant-inline-confirm">
-                          <span>Delete “{r.name}”? Model parameters and features will stay.</span>
+                          <span>
+                            {t('Delete “{name}”? Model parameters and features will stay.', {
+                              name: r.name,
+                            })}
+                          </span>
                           <button onClick={() => setDeleteKey(null)} disabled={disabled}>
-                            Keep variant
+                            {t('Keep variant')}
                           </button>
                           <button
                             class="danger"
@@ -993,7 +1021,7 @@ export function VariantTable({ model, create, disabled, error, onSave, onClose }
                               setDeleteKey(null);
                             }}
                           >
-                            Delete variant
+                            {t('Delete variant')}
                           </button>
                         </div>
                       </td>
@@ -1008,7 +1036,7 @@ export function VariantTable({ model, create, disabled, error, onSave, onClose }
                     onMouseDown={(event) => event.preventDefault()}
                     onClick={addVariant}
                   >
-                    <Plus size={13} /> Add variant
+                    <Plus size={13} /> {t('Add variant')}
                   </button>
                 </td>
               </tr>
@@ -1016,7 +1044,7 @@ export function VariantTable({ model, create, disabled, error, onSave, onClose }
           </table>
         </div>
         <p class="variant-editor-hint">
-          Features: checked = Enabled · unchecked = Suppressed. Drag handles to reorder.
+          {t('Features: checked = Enabled · unchecked = Suppressed. Drag handles to reorder.')}
         </p>
         {problem && (
           <div class="variant-query-feedback" role="status">
@@ -1035,8 +1063,9 @@ export function VariantTable({ model, create, disabled, error, onSave, onClose }
         )}
         {!!draft.newParameters?.length && (
           <p class="variant-editor-hint">
-            New global parameters will be created on Save:{' '}
-            {draft.newParameters.map((p) => p.name).join(', ')}.
+            {t('New global parameters will be created on Save: {names}.', {
+              names: draft.newParameters.map((p) => p.name).join(', '),
+            })}
           </p>
         )}
         <div class="sr-only" role="status" aria-live="polite">
@@ -1044,19 +1073,19 @@ export function VariantTable({ model, create, disabled, error, onSave, onClose }
         </div>
         {confirmClose && (
           <div class="variant-delete-confirm">
-            <span>Discard unsaved table changes?</span>
-            <button onClick={() => setConfirmClose(false)}>Keep editing</button>
-            <button onClick={onClose}>Discard changes</button>
+            <span>{t('Discard unsaved table changes?')}</span>
+            <button onClick={() => setConfirmClose(false)}>{t('Keep editing')}</button>
+            <button onClick={onClose}>{t('Discard changes')}</button>
           </div>
         )}
         <div class="variant-dialog-footer">
-          <span>{dirty ? 'Unsaved changes' : 'All changes saved'}</span>
+          <span>{t(dirty ? 'Unsaved changes' : 'All changes saved')}</span>
           <button
             disabled={disabled}
             onMouseDown={(event) => event.preventDefault()}
             onClick={close}
           >
-            Cancel
+            {t('Cancel')}
           </button>
           <button
             class="primary"
@@ -1068,11 +1097,13 @@ export function VariantTable({ model, create, disabled, error, onSave, onClose }
                 onClose();
             }}
           >
-            {disabled ? 'Saving…' : 'Save'}
+            {t(disabled ? 'Saving…' : 'Save')}
           </button>
         </div>
         <p class="variant-editor-hint">
-          Save applies changes to the active variant. Other variants are saved without switching.
+          {t(
+            'Save applies changes to the active variant. Other variants are saved without switching.',
+          )}
         </p>
       </div>
     </div>

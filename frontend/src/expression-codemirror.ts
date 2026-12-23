@@ -1,30 +1,42 @@
 import type { Completion } from '@codemirror/autocomplete';
 import { pickedCompletion } from '@codemirror/autocomplete';
-import { StateField } from '@codemirror/state';
+import { Facet, StateField } from '@codemirror/state';
 import { showTooltip, type Tooltip } from '@codemirror/view';
 import {
   fusionFunctions,
+  type FusionFunction,
+  type FunctionArgument,
   fusionConstants,
   fusionUnits,
   fusionOperators,
-  functionInfo,
 } from '../../src/expression-catalog.ts';
+import { translator, type Translate } from './i18n';
 import { signatureContext } from '../../src/expression-language.ts';
 
-export function unitCompletions(): Completion[] {
+const english = translator('en');
+export const expressionTranslation = Facet.define<Translate, Translate>({
+  combine: (values) => values[0] ?? english,
+});
+
+export function unitCompletions(t: Translate = english): Completion[] {
   return fusionUnits.map((label): Completion => ({
     label,
     type: 'keyword',
-    detail: label === 'n' ? 'Paramood unitless suffix' : 'Fusion unit',
+    detail: t(label === 'n' ? 'Paramood unitless suffix' : 'Fusion unit'),
   }));
 }
-export function builtinCompletions(): Completion[] {
+export function builtinCompletions(t: Translate = english): Completion[] {
   return [
     ...fusionFunctions.map((f): Completion => ({
       label: f.name,
       type: 'function',
       detail: f.signature,
-      info: functionInfo(f),
+      info: [
+        t(f.description),
+        ...f.arguments.map((arg) => argumentInfo(arg, t)),
+        returnsInfo(f, t),
+        t('Example: {example}', { example: f.example }),
+      ].join('\n'),
       apply(view, completion, from, to) {
         const following = view.state.sliceDoc(to).match(/^\s*\(/);
         const insert = f.name + (following ? '' : '()');
@@ -38,24 +50,48 @@ export function builtinCompletions(): Completion[] {
     ...fusionConstants.map((c): Completion => ({
       label: c.name,
       type: 'constant',
-      detail: `${c.value} ${c.unit || 'unitless'}`,
-      info: `${c.description}\nDimension: ${c.dimension}. Case-sensitive.\nExample: ${c.example}`,
+      detail: `${c.value} ${c.unit || t('unitless')}`,
+      info: [
+        t(c.description),
+        t('Dimension: {dimension}. Case-sensitive.', { dimension: t(c.dimension) }),
+        t('Example: {example}', { example: c.example }),
+      ].join('\n'),
     })),
     ...fusionOperators
       .filter((operator) => /^[a-z]+$/.test(operator))
-      .map((label): Completion => ({ label, type: 'keyword', detail: 'Logical operator' })),
+      .map((label): Completion => ({ label, type: 'keyword', detail: t('Logical operator') })),
   ];
 }
+function argumentInfo(arg: FunctionArgument, t: Translate): string {
+  return `${arg.name}: ${t(arg.type)} — ${t(arg.description)}`;
+}
+
+function returnsInfo(fn: FusionFunction, t: Translate): string {
+  return t('Returns: {type}. {restriction}', {
+    type: t(fn.returns),
+    restriction: t(fn.restriction),
+  });
+}
+
 export const expressionSignatureHelp = StateField.define<readonly Tooltip[]>({
-  create: (state) => signatureTooltips(state.doc.toString(), state.selection.main.head),
+  create: (state) =>
+    signatureTooltips(
+      state.doc.toString(),
+      state.selection.main.head,
+      state.facet(expressionTranslation),
+    ),
   update(value, tr) {
-    return tr.docChanged || tr.selection
-      ? signatureTooltips(tr.state.doc.toString(), tr.state.selection.main.head)
+    return tr.docChanged || tr.selection || tr.reconfigured
+      ? signatureTooltips(
+          tr.state.doc.toString(),
+          tr.state.selection.main.head,
+          tr.state.facet(expressionTranslation),
+        )
       : value;
   },
   provide: (field) => showTooltip.computeN([field], (state) => state.field(field)),
 });
-function signatureTooltips(text: string, pos: number): readonly Tooltip[] {
+function signatureTooltips(text: string, pos: number, t: Translate): readonly Tooltip[] {
   const context = signatureContext(text, pos);
   if (!context) return [];
   return [
@@ -78,19 +114,19 @@ function signatureTooltips(text: string, pos: number): readonly Tooltip[] {
         signature.append(')');
         dom.append(signature);
         const description = document.createElement('div');
-        description.textContent = context.fn.description;
+        description.textContent = t(context.fn.description);
         dom.append(description);
         context.fn.arguments.forEach((arg, i) => {
           const row = document.createElement('div');
-          row.textContent = `${arg.name}: ${arg.type} — ${arg.description}`;
+          row.textContent = argumentInfo(arg, t);
           if (i === context.argument) row.className = 'expression-active-argument';
           dom.append(row);
         });
         const returns = document.createElement('div');
-        returns.textContent = `Returns: ${context.fn.returns}. ${context.fn.restriction}`;
+        returns.textContent = returnsInfo(context.fn, t);
         dom.append(returns);
         const example = document.createElement('div');
-        example.textContent = `Example: ${context.fn.example}`;
+        example.textContent = t('Example: {example}', { example: context.fn.example });
         dom.append(example);
         dom.setAttribute('role', 'note');
         return { dom };

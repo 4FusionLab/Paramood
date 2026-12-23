@@ -1,3 +1,4 @@
+import { useTranslation } from './i18n';
 import { useState } from 'preact/hooks';
 import { ChevronRight, ChevronsDownUp, ChevronsUpDown } from 'lucide-preact';
 import type { VariantParameter } from './bridge';
@@ -22,6 +23,7 @@ export function VariantParameterTree({
   onChange,
   selectionOnly = false,
 }: Props) {
+  const t = useTranslation();
   const [expanded, setExpanded] = useState<Record<string, boolean>>({});
   const [allOpen, setAllOpen] = useState<boolean | undefined>(undefined);
   const selectedNames = new Set(selected.map((parameter) => parameter.name));
@@ -51,7 +53,7 @@ export function VariantParameterTree({
             {node.children.size > 0 ? (
               <button
                 class="icon tree-toggle"
-                aria-label={`${open ? 'Collapse' : 'Expand'} ${path}`}
+                aria-label={t(open ? 'Collapse {name}' : 'Expand {name}', { name: path })}
                 aria-expanded={open}
                 onClick={() => toggle(path, open)}
               >
@@ -66,7 +68,7 @@ export function VariantParameterTree({
                   type="checkbox"
                   checked={!!entry}
                   disabled={disabled || (parameter.missing && !entry)}
-                  aria-label={`Include ${parameter.name}`}
+                  aria-label={t('Include {name}', { name: parameter.name })}
                   onChange={(event) =>
                     onChange(
                       event.currentTarget.checked
@@ -85,11 +87,11 @@ export function VariantParameterTree({
           </div>
           {parameter &&
             (parameter.missing ? (
-              <span class="error">Missing from model</span>
+              <span class="error">{t('Missing from model')}</span>
             ) : entry && !selectionOnly ? (
               <input
                 class="variant-expression"
-                aria-label={`Value for ${parameter.name}`}
+                aria-label={t('Value for {name}', { name: parameter.name })}
                 spellcheck={false}
                 value={entry.expression}
                 disabled={disabled}
@@ -123,11 +125,11 @@ export function VariantParameterTree({
   return (
     <>
       <div class="variant-tree-toolbar">
-        <span class="minor-label">Named parameters</span>
+        <span class="minor-label">{t('Named parameters')}</span>
         <button
           class="icon"
-          aria-label="Expand all groups"
-          title="Expand all groups"
+          aria-label={t('Expand all groups')}
+          title={t('Expand all groups')}
           onClick={() => {
             setAllOpen(true);
             setExpanded({});
@@ -137,8 +139,8 @@ export function VariantParameterTree({
         </button>
         <button
           class="icon"
-          aria-label="Collapse all groups"
-          title="Collapse all groups"
+          aria-label={t('Collapse all groups')}
+          title={t('Collapse all groups')}
           onClick={() => {
             setAllOpen(false);
             setExpanded({});
@@ -157,7 +159,7 @@ export function VariantParameterTree({
             aria-expanded={modelsOpen}
             onClick={() => toggle('$models', modelsOpen)}
           >
-            <ChevronRight size={14} /> Model parameters
+            <ChevronRight size={14} /> {t('Model parameters')}
           </button>
           <Collapsible open={modelsOpen}>
             {sortedParameterChildren(models).map(([name, node]) => branch(name, node, name))}

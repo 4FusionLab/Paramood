@@ -1,3 +1,4 @@
+import { useTranslation } from './i18n';
 import { createPortal } from 'preact/compat';
 import { useLayoutEffect, useRef, useState } from 'preact/hooks';
 import { Search, X, DraftingCompass, Shapes } from 'lucide-preact';
@@ -32,6 +33,7 @@ export function FindReferences({
   documentId: string;
   disabled?: boolean;
 }) {
+  const t = useTranslation();
   const [open, setOpen] = useState(false);
   const [openedFor, setOpenedFor] = useState('');
   const [trail, setTrail] = useState<Pick<Use, 'name' | 'entityToken' | 'expression'>[]>([]);
@@ -105,8 +107,8 @@ export function FindReferences({
       <button
         ref={trigger}
         class="icon parameter-references"
-        title="Find References"
-        aria-label={`Find References ${parameter.name}`}
+        title={t('Find References')}
+        aria-label={t('Find References {name}', { name: parameter.name })}
         aria-haspopup="dialog"
         aria-expanded={open}
         disabled={disabled || !entityToken}
@@ -130,7 +132,7 @@ export function FindReferences({
               class="dialog references-dialog"
               role="dialog"
               aria-modal="true"
-              aria-label={`Find References: ${name}`}
+              aria-label={t('Find References: {name}', { name })}
               ref={dialog}
               onKeyDown={(event) => {
                 if (event.key === 'Escape') {
@@ -155,15 +157,20 @@ export function FindReferences({
             >
               <div class="references-heading">
                 <div>
-                  <h2>Find References</h2>
+                  <h2>{t('Find References')}</h2>
                   <p>{name}</p>
                 </div>
-                <button class="icon" title="Close" aria-label="Close references" onClick={close}>
+                <button
+                  class="icon"
+                  title={t('Close')}
+                  aria-label={t('Close references')}
+                  onClick={close}
+                >
                   <X size={16} />
                 </button>
               </div>
               {trail.length > 0 && (
-                <nav class="reference-breadcrumbs" aria-label="Reference navigation">
+                <nav class="reference-breadcrumbs" aria-label={t('Reference navigation')}>
                   <button onClick={() => setTrail([])}>{parameter.name}</button>
                   {trail.map((step, index) => (
                     <span key={`${index}-${step.entityToken}`}>
@@ -185,11 +192,11 @@ export function FindReferences({
                   {error}
                 </p>
               )}
-              {!result && !error && <p role="status">Finding references…</p>}
+              {!result && !error && <p role="status">{t('Finding references…')}</p>}
               {result && (
                 <>
                   {result.features.length > 0 && (
-                    <p class="references-hint">Click a feature to select it in Fusion.</p>
+                    <p class="references-hint">{t('Click a feature to select it in Fusion.')}</p>
                   )}
                   <div class="references-results" key={`${name}:${entityToken}`}>
                     {result.features.map((feature) => (
@@ -216,7 +223,7 @@ export function FindReferences({
                               {use.name} = {use.expression}
                             </span>
                             <small>
-                              {use.relation}
+                              {t(use.relation)}
                               {use.path.length > 2 ? ` · ${use.path.join(' → ')}` : ''}
                             </small>
                           </span>
@@ -225,13 +232,13 @@ export function FindReferences({
                     ))}
                     {result.parameters.length > 0 && (
                       <div class="reference-parameters">
-                        <h3>Dependent parameters</h3>
+                        <h3>{t('Dependent parameters')}</h3>
                         {result.parameters.map((use) => (
                           <button
                             class="reference-use reference-parameter"
                             key={use.name}
                             disabled={selecting || disabled}
-                            title={`Find References ${use.name}`}
+                            title={t('Find References {name}', { name: use.name })}
                             onClick={() => {
                               ++generation.current;
                               setTrail([...trail, use]);
@@ -241,7 +248,7 @@ export function FindReferences({
                               {use.name} = {use.expression}
                             </span>
                             <small>
-                              {use.relation}
+                              {t(use.relation)}
                               {use.path.length > 2 ? ` · ${use.path.join(' → ')}` : ''}
                             </small>
                           </button>
@@ -251,14 +258,16 @@ export function FindReferences({
                   </div>
                   {!result.features.length &&
                     !result.parameters.length &&
-                    !result.warnings.length && <p>No parameter or timeline references found.</p>}
+                    !result.warnings.length && (
+                      <p>{t('No parameter or timeline references found.')}</p>
+                    )}
                   {result.warnings.map((warning) => (
                     <p class="warning" key={warning}>
                       {warning}
                     </p>
                   ))}
                   <p role="status" class="references-status">
-                    {selecting ? 'Selecting…' : selected ? 'Selected in Fusion' : ''}
+                    {selecting ? t('Selecting…') : selected ? t('Selected in Fusion') : ''}
                   </p>
                 </>
               )}

@@ -1,3 +1,6 @@
+import type { Locale } from './i18n';
+import { isPaletteAppearance, type PaletteAppearance } from './palette-preferences';
+
 export interface Parameter {
   name: string;
   expression: string;
@@ -26,6 +29,9 @@ export interface ApplyResult {
   updated: string[];
 }
 export interface ModelState {
+  systemLanguage?: Locale;
+  paletteAppearance?: PaletteAppearance;
+  paletteTransparent?: boolean;
   draftId?: string;
   documentId: string | null;
   documentName?: string;
@@ -132,8 +138,38 @@ export interface TimelineSelection {
   features: VariantFeature[];
 }
 let timelineSelectionListener: ((payload: TimelineSelection) => void) | undefined;
+interface SelectionStatus {
+  documentId: string | null;
+  text: string;
+}
+let selectionStatusListener: ((payload: SelectionStatus) => void) | undefined;
+let appearanceListener: ((appearance: PaletteAppearance) => void) | undefined;
 window.fusionJavaScriptHandler = {
   handle(action, raw) {
+    if (action === 'appearance.changed') {
+      try {
+        const appearance: unknown = JSON.parse(raw);
+        if (!isPaletteAppearance(appearance)) return 'Invalid payload';
+        appearanceListener?.(appearance);
+        return 'OK';
+      } catch {
+        return 'Invalid payload';
+      }
+    }
+    if (action === 'selection.status') {
+      try {
+        const payload = JSON.parse(raw) as SelectionStatus;
+        if (
+          typeof payload.text !== 'string' ||
+          (payload.documentId !== null && typeof payload.documentId !== 'string')
+        )
+          return 'Invalid payload';
+        selectionStatusListener?.(payload);
+        return 'OK';
+      } catch {
+        return 'Invalid payload';
+      }
+    }
     if (action === 'variants.selection') {
       try {
         const payload = JSON.parse(raw) as TimelineSelection;
@@ -197,10 +233,22 @@ export function onStateChanged(listener: () => void): () => void {
     if (eventListener === listener) eventListener = undefined;
   };
 }
+export function onAppearanceChanged(listener: (appearance: PaletteAppearance) => void): () => void {
+  appearanceListener = listener;
+  return () => {
+    if (appearanceListener === listener) appearanceListener = undefined;
+  };
+}
 export function onTimelineSelection(listener: (payload: TimelineSelection) => void): () => void {
   timelineSelectionListener = listener;
   return () => {
     if (timelineSelectionListener === listener) timelineSelectionListener = undefined;
+  };
+}
+export function onSelectionStatus(listener: (payload: SelectionStatus) => void): () => void {
+  selectionStatusListener = listener;
+  return () => {
+    if (selectionStatusListener === listener) selectionStatusListener = undefined;
   };
 }
 export function onParametersPrefill(listener: (payload: Prefill) => void): () => void {

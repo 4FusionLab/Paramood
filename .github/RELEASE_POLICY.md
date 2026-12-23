@@ -18,12 +18,14 @@
 
 ## This repository
 
-Runtime allowlist: `Paramood/**`, shipped `frontend/src/**` excluding test/spec files, frontend HTML/public assets and build/dependency inputs, and `scripts/build_release.py`. `src/intellisense.ts` is imported by the shipped variant editor and is a runtime release input. The standalone `src/codemirror.ts` adapter, root `package.json` (test-only) and `pyproject.toml` (test/lint configuration) do not affect the published add-in ZIP and must not create a release. Run cross-platform Python/TypeScript checks and verify the embedded Fusion manifest.
+Prepare Paramood release notes in English, Russian, German, French, and Simplified Chinese. Keep the five sections in one reviewed `docs/releases/<version>.md` so the release workflow publishes them together. Copy [the upcoming release notes](../docs/releases/NEXT.md) into the versioned file once GitVersion identifies the release version. Keep historical release notes as published.
+
+Runtime allowlist: `Paramood/**`, shipped `frontend/src/**` excluding test/spec files, frontend HTML/public assets and build/dependency inputs, and `scripts/build_release.py`. `src/intellisense.ts`, `src/expression-catalog.ts`, and `src/expression-language.ts` are runtime inputs for the shipped editors. The standalone `src/codemirror.ts` adapter, root `package.json` (test-only) and `pyproject.toml` (test/lint configuration) do not affect the published add-in ZIP and must not create a release. Run cross-platform Python/TypeScript checks and verify the embedded Fusion manifest.
 
 When no eligible runtime input has changed since the last published release, CI may run but publication is skipped even if GitVersion computes a different version. A failed publication is retried by the next push to `main` after all normal CI gates pass; existing released tags/assets are never overwritten.
 
 ## Shared release actions
 
-Pinned `4FusionLab/.github` Actions from commit `ad9d60ba4aabc494b4f2c85d6c566a50ca423751` provide GitVersion, runtime change detection, release notes and ZIP/manifest/SHA-256 verification. Paramood retains its React/Python tests, frontend build, package builder and release publication. Unused local release gate and release notes scripts have been retired.
+Pinned `4FusionLab/.github` Actions from commit `ad9d60ba4aabc494b4f2c85d6c566a50ca423751` provide GitVersion, runtime change detection, release notes and ZIP/manifest/SHA-256 verification. Paramood retains its Preact/Python tests, frontend build, package builder and release publication. Unused local release gate and release notes scripts have been retired.
 
 **Recovery platform:** The published-release classifier is pinned separately to `2e961620a068c3ad754f6e1be05fb6e4ac68e843` with `recover-unpublished: 'true'` and read-only `github.token`. Other shared actions retain the reviewed `ad9d60ba4aabc494b4f2c85d6c566a50ca423751` pin.

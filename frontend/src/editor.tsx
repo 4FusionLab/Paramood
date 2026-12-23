@@ -1,3 +1,4 @@
+import { useTranslation, type Translate } from './i18n';
 import { useEffect, useLayoutEffect, useRef } from 'preact/hooks';
 import { Compartment, EditorState, type Range } from '@codemirror/state';
 import {
@@ -34,6 +35,7 @@ import {
 import {
   builtinCompletions,
   expressionSignatureHelp,
+  expressionTranslation,
   unitCompletions,
 } from './expression-codemirror';
 import {
@@ -61,12 +63,13 @@ export function completions(
   batch: boolean,
   currentTarget?: string,
 ) {
+  const t = context.state.facet(expressionTranslation);
   if (inString(context.state.sliceDoc(0, context.pos))) return null;
   const text = context.state.doc.toString();
   const left = text.slice(statementStart(text, context.pos), context.pos);
   const nameContext = batch && !left.includes('=');
   const unitFrom = !nameContext ? unitCompletionFrom(text, context.pos) : null;
-  if (unitFrom !== null) return { from: unitFrom, options: unitCompletions() };
+  if (unitFrom !== null) return { from: unitFrom, options: unitCompletions(t) };
   const word = context.matchBefore(/[A-Za-zА-Яа-яЁё_0-9]*/);
   if (!word) return null;
   const path = text
@@ -126,7 +129,7 @@ export function completions(
   const objectOptions: Completion[] = Array.from(objects, ([label, canonical]) => ({
     label,
     type: 'namespace',
-    detail: 'Object',
+    detail: t('Object'),
     boost: 99,
     apply: applyPath(canonical, true),
   }));
@@ -138,7 +141,7 @@ export function completions(
         label,
         type: 'variable',
         apply: applyPath(canonical),
-        detail: p ? `${p.value} ${p.unit}`.trim() : 'In this batch',
+        detail: p ? `${p.value} ${p.unit}`.trim() : t('In this batch'),
         info: p ? [p.expression, p.comment].filter(Boolean).join(' · ') : undefined,
       };
     });
@@ -154,11 +157,11 @@ export function completions(
     }));
   for (const name of localNames)
     if (!seen.has(name.toLowerCase()) && (showModelDimensions || !/^d\d+$/i.test(name)))
-      options.push({ label: name, type: 'variable', detail: 'In this batch' });
+      options.push({ label: name, type: 'variable', detail: t('In this batch') });
   if (nameContext) return { from: word.from, options: [...objectOptions, ...options] };
-  if (targetExists) options.push({ label: 'this', type: 'variable', detail: 'Current value' });
+  if (targetExists) options.push({ label: 'this', type: 'variable', detail: t('Current value') });
   options.push(
-    ...builtinCompletions().filter((item) => !parameters.some((p) => p.name === item.label)),
+    ...builtinCompletions(t).filter((item) => !parameters.some((p) => p.name === item.label)),
   );
   return { from: word.from, options: [...objectOptions, ...options] };
 }
@@ -167,6 +170,7 @@ interface Props {
   onChange: (value: string) => void;
   onFocus?: () => void;
   onSubmit?: () => void;
+  enterSubmits?: boolean;
   onCancel?: () => void;
   autoFocus?: boolean;
   inline?: boolean;
@@ -194,6 +198,7 @@ function highlighting(
       text,
       new Map(parameters().map((p) => [p.name, p.unit])),
       batch(),
+      view.state.facet(expressionTranslation),
     );
     for (const token of expressionTokens(text)) {
       const value = token.value,
@@ -262,10 +267,21 @@ function highlighting(
     { decorations: (v) => v.decorations },
   );
 }
+function editorCopy(label: string, hint: string, t: Translate) {
+  return [
+    placeholder(hint),
+    EditorView.contentAttributes.of({ 'aria-label': label, role: 'textbox' }),
+    EditorState.phrases.of({ Completions: t('Completions') }),
+    expressionTranslation.of(t),
+  ];
+}
+
 export function ExpressionEditor(props: Props) {
+  const t = useTranslation();
   const node = useRef<HTMLDivElement>(null);
   const view = useRef<EditorView>();
   const readOnly = useRef(new Compartment());
+  const copy = useRef(new Compartment());
   const latest = useRef(props);
   latest.current = props;
   useEffect(() => {
@@ -292,7 +308,7 @@ export function ExpressionEditor(props: Props) {
             () => !!latest.current.batch,
             () => latest.current.currentTarget,
           ),
-          placeholder(props.hint),
+          copy.current.of(editorCopy(props.label, props.hint, t)),
           EditorView.lineWrapping,
           EditorView.domEventObservers({
             focus: () => latest.current.onFocus?.(),
@@ -388,8 +404,12 @@ export function ExpressionEditor(props: Props) {
             {
               key: 'Enter',
               run: (v) => {
+                if (v.composing) return false;
                 if (latest.current.disabled) return true;
-                if (completionStatus(v.state)) return acceptCompletion(v) || true;
+                if (completionStatus(v.state)) {
+                  if (!latest.current.enterSubmits) return acceptCompletion(v) || true;
+                  closeCompletion(v);
+                }
                 if (latest.current.onSubmit) {
                   latest.current.onSubmit();
                   return true;
@@ -400,7 +420,6 @@ export function ExpressionEditor(props: Props) {
             ...defaultKeymap,
             ...historyKeymap,
           ]),
-          EditorView.contentAttributes.of({ 'aria-label': props.label, role: 'textbox' }),
         ],
       }),
     });
@@ -429,6 +448,11 @@ export function ExpressionEditor(props: Props) {
     });
   }, [props.disabled]);
   useEffect(() => {
+    view.current?.dispatch({
+      effects: copy.current.reconfigure(editorCopy(props.label, props.hint, t)),
+    });
+  }, [props.hint, props.label, t]);
+  useEffect(() => {
     const editor = view.current;
     if (!editor) return;
     if (completionStatus(editor.state)) {
@@ -436,7 +460,7 @@ export function ExpressionEditor(props: Props) {
       startCompletion(editor);
     }
     editor.dispatch({});
-  }, [props.parameters]);
+  }, [props.parameters, t]);
   useLayoutEffect(() => {
     const v = view.current;
     if (v && v.state.doc.toString() !== props.value)

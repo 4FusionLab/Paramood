@@ -1,3 +1,4 @@
+import { useTranslation } from './i18n';
 import type { ComponentChildren } from 'preact';
 import { useLayoutEffect, useRef, useState } from 'preact/hooks';
 import type { Parameter } from './bridge';
@@ -21,6 +22,7 @@ export function useParameterDrag(
   editing: ComponentChildren,
   onRenameGroup?: (group: string, newGroup: string) => Promise<boolean>,
 ) {
+  const t = useTranslation();
   const root = useRef<HTMLElement>(null);
   const drag = useRef<Drag | null>(null);
   const suppressClick = useRef(false);
@@ -46,7 +48,7 @@ export function useParameterDrag(
           group === source.name.replaceAll('_', '.') ||
           group.startsWith(`${source.name.replaceAll('_', '.')}.`)
         )
-          throw new Error('Choose a different group.');
+          throw new Error(t('Choose a different group.'));
         const name = nameInParameterGroup(source.name, group);
         if (source.members) {
           if (name !== source.name) {
@@ -58,7 +60,7 @@ export function useParameterDrag(
                   p.name.toLocaleLowerCase().startsWith(`${prefix}_`),
               )
             )
-              throw new Error(`A group or parameter named ${name} already exists.`);
+              throw new Error(t('A group or parameter named {name} already exists.', { name }));
           }
           return { source: source.name, group, name };
         }
@@ -69,10 +71,10 @@ export function useParameterDrag(
               parameter.name.toLocaleLowerCase() === name.toLocaleLowerCase(),
           )
         )
-          throw new Error(`A parameter named ${name} already exists.`);
+          throw new Error(t('A parameter named {name} already exists.', { name }));
         return { source: source.name, group, name };
       } catch (error) {
-        return { source: source.name, group, error: (error as Error).message };
+        return { source: source.name, group, error: t((error as Error).message) };
       }
     }
     function move(event: PointerEvent) {
@@ -150,7 +152,7 @@ export function useParameterDrag(
       window.removeEventListener('keydown', escape, true);
       cancel();
     };
-  }, [parameters, onRename, onRenameGroup, busy, editing]);
+  }, [parameters, onRename, onRenameGroup, busy, editing, t]);
 
   return {
     root,
@@ -179,7 +181,7 @@ export function useParameterDrag(
       const parameter = members ? undefined : parameters.find((item) => item.name === name);
       if (members) {
         if (!members.length || members.some((p) => !p.entityToken || p.driven)) {
-          setError('Every parameter in this group must be editable before moving it.');
+          setError(t('Every parameter in this group must be editable before moving it.'));
           return;
         }
       } else if (!onRename || !parameter?.entityToken || parameter.driven) return;

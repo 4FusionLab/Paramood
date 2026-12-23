@@ -309,13 +309,7 @@ Create an HTML Palette available during modeling.
 
 ## Location
 
-The desired location is the lower left side of the Fusion interface, near the standard Comments area.
-
-Use only officially supported Fusion mechanisms.
-
-Check the docking and placement options for the Palette.
-
-If it is not possible to fit into the desired region, implement the closest supported location. Don't try to change Autodesk's internal UI.
+Dock the main palette on the right in the Fusion canvas using the supported palette API. Use the viewport height when creating the transparent palette. Allow Fusion to manage placement and sizing on subsequent opens.
 
 ## Behavior
 
@@ -323,13 +317,17 @@ If it is not possible to fit into the desired region, implement the closest supp
 - Possibility of closing and reopening.
 - Compact mode.
 - Collapse of blocks.
+- Offer **System**, **Paramood**, and **None** for the main palette's status bar. **System** leaves a transparent reserve for the Fusion status bar. **Paramood** shows the current selection message and provides a button that copies a recognized value with its units or a selection count. Clear the message on deselection and leave the empty reserve transparent in translucent presets. **None** removes the reserve.
 - Saving dimensions and position, if available.
+- Create the main palette at 425 px wide. Reopening an existing palette preserves its dimensions.
+- In **Hybrid**, scroll the upper group inside its rounded container. Preserve a 3 px gap above the editor when the list is full and let a short list keep its natural height.
+- At widths of 640 px or more, align the **Calculator** and **Parameter list** layouts at the top. Place the input and results on a shared left surface and give the parameter list its own scroll area on the right.
 - Update when switching documents.
 - Correct state when there is no active model.
 - Support for light and dark themes.
+- In **Settings**, offer English, Russian, German, French, and Simplified Chinese, plus a **System** language choice. Offer **Light**, **Dark**, and **System** color schemes. Both settings default to **System**. They apply immediately to the main and cleanup palettes and persist locally. System language uses the first supported preferred language, with English as the fallback.
+- Place a gear button on the right below the shared input. It opens **Settings**, where **Palette background** offers five presets from **Opaque** to **Maximum transparency** and defaults to **High transparency**. Apply the selection immediately and persist it locally. Keep text and essential controls readable at every preset. Scope the background and tint to the main palette.
 - No unnecessary modal windows.
-
-Approximate panel width: 340–380 px.
 
 It should remain comfortable while being small.
 
@@ -516,6 +514,8 @@ When selecting, substitute the name of the parameter, not the calculated value.
 ### Virtual hierarchy of parameters
 
 The name `box_inner_size` is available as `box.inner.size` both in expressions and to the left of `=` when creating or changing a parameter; `box_inner_size` is transferred to Fusion. At each level, objects are suggested first, and the usual flat names are still available. Virtual paths are supported for model parameters and declarations of the current batch; names with empty segments are only available in regular notation. Values ​​and formulas remain tied to real parameters.
+
+Hover over a user parameter or virtual group under **Named parameters** to reveal **+** and open the child definition editor at that level. The button also appears on keyboard focus. **Model parameters** does not offer nested creation. Press **Enter** to validate and create the whole batch. For example, `name=4;a=5;` under `gap` creates `gap_name` and `gap_a`. Use **Tab** to accept a completion and **Escape** to close the editor. Definitions can reference each other by local names in the same batch. Existing parameters are protected from overwrites.
 
 ### Relative update and self-referencing
 
@@ -1258,6 +1258,7 @@ Single- and double-quoted literals automatically create text parameters without 
 
 - Search must retain its focus through every typed character and must never submit a parameter edit. Keep the inline editor's draft and identity when the row remains visible; a returning editor must not reclaim focus from search or its close trigger.
 - Group identity comes from the complete parameter tree. Filtering descendants must not change a group rename or drag into a single-parameter operation. Group requests retain all original members; Favorites duplicates remain single-parameter rows.
+- Edit a virtual group's name at its current level. Keep its parent during an inline rename and use dragging for a move. An unchanged name closes the editor without a write.
 - All palette mutations during an active native command require read-only validation before ending its preview, followed by a separate Paramood transaction and revalidation of the active document, entities and source data. Invalid requests must not end the command. Changed targets, plans or snapshots must fail before writing. This includes Apply, rename, group rename, Favorites, delete, variant actions and document display units.
 - An ended native command is not resumed; unfinished preview geometry is discarded, completed geometry is preserved, and the sketch stays open. A successful response must describe a durable operation; failed transactional writes must abort together with their variant metadata. Preserve the established idle-sketch Apply path and ordinary selection restoration.
 
