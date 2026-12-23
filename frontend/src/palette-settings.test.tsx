@@ -68,7 +68,7 @@ it('opens settings from the action row and applies and restores the selected bac
   act(() => button.click());
   expect(open).toHaveBeenCalledOnce();
   const background = dialog.querySelector<HTMLSelectElement>('#palette-background')!;
-  expect(background.value).toBe('opaque');
+  expect(background.value).toBe('very');
   expect(Array.from(background.options, (option) => option.text)).toEqual([
     'Opaque',
     'Low transparency',
@@ -76,14 +76,14 @@ it('opens settings from the action row and applies and restores the selected bac
     'High transparency',
     'Maximum transparency',
   ]);
-  expect(host.querySelector('main')!.hasAttribute('data-translucent')).toBe(false);
+  expect(host.querySelector('main')!.hasAttribute('data-translucent')).toBe(true);
   choose('#palette-background', 'translucent');
   expect(host.querySelector('main')!.hasAttribute('data-translucent')).toBe(true);
-  choose('#palette-background', 'very');
+  choose('#palette-background', 'opaque');
   act(() => render(null, host));
   await mount('parameters');
-  expect(host.querySelector('#palette-background')).toHaveProperty('value', 'very');
-  expect(host.querySelector('main')!.hasAttribute('data-translucent')).toBe(true);
+  expect(host.querySelector('#palette-background')).toHaveProperty('value', 'opaque');
+  expect(host.querySelector('main')!.hasAttribute('data-translucent')).toBe(false);
 });
 
 it.each([

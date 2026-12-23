@@ -330,7 +330,7 @@ If it is not possible to fit into the desired region, implement the closest supp
 - Correct state when there is no active model.
 - Support for light and dark themes.
 - In **Settings**, offer English, Russian, German, French, and Simplified Chinese, plus a **System** language choice. Offer **Light**, **Dark**, and **System** color schemes. Both settings default to **System**. They apply immediately to the main and cleanup palettes and persist locally. System language uses the first supported preferred language, with English as the fallback.
-- Place a gear button on the right below the shared input. It opens **Settings**, where **Palette background** offers five presets from opaque by default to high transparency. Apply the selection immediately and persist it locally. Keep text and essential controls readable at every preset. Scope the background and tint to the main palette.
+- Place a gear button on the right below the shared input. It opens **Settings**, where **Palette background** offers five presets from **Opaque** to **Maximum transparency** and defaults to **High transparency**. Apply the selection immediately and persist it locally. Keep text and essential controls readable at every preset. Scope the background and tint to the main palette.
 - No unnecessary modal windows.
 
 It should remain comfortable while being small.

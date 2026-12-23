@@ -8,7 +8,7 @@ This guide describes the current source version. Check the notes for the release
 
 Open the Paramood palette in the active Fusion design. **Hybrid** is the default view: browse the parameter tree, then use the fixed bottom field for calculations or assignments. Results, history, and previews appear over the list; close that panel to expose the list again. The **Calculator** and **Parameter list** buttons switch views without clearing the shared input.
 
-Open **Settings** with the gear on the right below the expression field or in the **Parameter list** toolbar. **Palette background** offers five presets, from **Opaque** to **Maximum transparency**. The highest preset clears the empty area and keeps enough shading under the controls for readable labels and icons. **Palette tint** adds a saved color to the translucent groups. Choose **Reset** to return to the theme’s neutral color.
+Open **Settings** with the gear on the right below the expression field or in the **Parameter list** toolbar. **Palette background** offers five presets, from **Opaque** to **Maximum transparency**, with **High transparency** as the default. The highest preset clears the empty area and keeps enough shading under the controls for readable labels and icons. **Palette tint** adds a saved color to the translucent groups. Choose **Reset** to return to the theme’s neutral color.
 
 **Language** offers English, Russian, German, French, and Simplified Chinese. **Color scheme** offers **Light** and **Dark**. Both default to **System**, which follows the operating system. If none of the preferred languages is available, Paramood uses English. The choices apply immediately to the main and cleanup palettes and are saved locally for future sessions.
 

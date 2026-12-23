@@ -20,7 +20,9 @@ export function readPaletteMode(): PaletteMode {
   const savedMode = paletteModes.find((mode) => mode === savedValue);
   if (savedMode) return savedMode;
 
-  const legacy = Number(readPreference(legacyTransparencyKey));
+  const legacyValue = readPreference(legacyTransparencyKey);
+  if (legacyValue === null) return 'very';
+  const legacy = Number(legacyValue);
   if (!Number.isInteger(legacy) || legacy < 0 || legacy > 100) return 'opaque';
   return paletteModes[Math.round(legacy / 25)];
 }
