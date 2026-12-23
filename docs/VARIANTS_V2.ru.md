@@ -1,6 +1,6 @@
 # Общая таблица вариантов 2.0
 
-[English version](VARIANTS_V2.md)
+[English](VARIANTS_V2.md) · **Русский** · [Deutsch](VARIANTS_V2.de.md) · [Français](VARIANTS_V2.fr.md) · [简体中文](VARIANTS_V2.zh.md)
 
 Paramood 2.0.0 доступен на [странице релиза](https://github.com/4FusionLab/Paramood/releases/tag/v2.0.0).
 

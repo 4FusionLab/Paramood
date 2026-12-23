@@ -18,9 +18,13 @@ One field accepts calculations and batches such as `width=15mm; height=width/2`.
 
 A hierarchical list shows user and model parameters, units, computed values, and known model links. Inline editing keeps source expressions available; driven sketch dimensions remain read-only. Visual grouping is local to Paramood and does not reorder Fusion's native parameters table.
 
+Expand **Model parameters** to browse the components and Timeline operations that own dimensions. Use **+** on a named user parameter or group to create nested parameters, and drag a virtual group to move its subtree.
+
 ### Hybrid workspace
 
 The default Hybrid view combines the list with a fixed input field. Results, history, and previews appear in a dismissible overlay. Separate Calculator and Parameter list views preserve shared input. Fusion changes are synchronized automatically.
+
+The palette offers five background presets, light and dark themes, and five interface languages. Its selection status bar shows recognized measurements and lets users copy them with their units.
 
 ### Saved variants
 
@@ -41,7 +45,7 @@ Quoted values infer text type. The browser displays computed text while editing 
 
 ## Boundaries and future direction
 
-Per-parameter deletion is available where Fusion allows it. Automatic unused-parameter cleanup remains unavailable. A future cleanup workflow must review dependencies, protect model references, and require explicit parameter selection.
+The **Paramood-Cleanup** palette previews unused user parameters and protects favorites, required dependencies, and saved variant targets. After explicit confirmation, it rechecks the preview and deletes the chosen candidates in one undoable Fusion transaction. Per-parameter deletion is also available where Fusion allows it.
 
 Valid parameter changes may produce failed downstream features. Timeline warnings and errors are reported by Fusion and do not trigger Paramood rollback. Native platform validation remains separate from automated tests; Windows acceptance is outstanding.
 

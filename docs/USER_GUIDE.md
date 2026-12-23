@@ -1,12 +1,14 @@
 # Paramood user guide
 
-[Русский](USER_GUIDE.ru.md) · [Overview and installation](../README.md)
+**English** · [Русский](USER_GUIDE.ru.md) · [Deutsch](USER_GUIDE.de.md) · [Français](USER_GUIDE.fr.md) · [简体中文](USER_GUIDE.zh.md) · [Overview and installation](../README.md)
 
 This guide describes the current source version. Check the notes for the release you install when comparing available features.
 
 ## Work in the palette
 
 Open the Paramood palette in the active Fusion design. **Hybrid** is the default view: browse the parameter tree, then use the fixed bottom field for calculations or assignments. Results, history, and previews appear over the list; close that panel to expose the list again. The **Calculator** and **Parameter list** buttons switch views without clearing the shared input.
+
+From 640 px wide, the **Calculator** and **Parameter list** views place the input and results together in the left column. The parameter tree starts at the same height in the right column and scrolls independently. **Hybrid** keeps the input beneath the tree.
 
 Open **Settings** with the gear on the right below the expression field or in the **Parameter list** toolbar. **Palette background** offers five presets, from **Opaque** to **Maximum transparency**, with **High transparency** as the default. The highest preset clears the empty area and keeps enough shading under the controls for readable labels and icons. **Palette tint** adds a saved color to the translucent groups. Choose **Reset** to return to the theme’s neutral color.
 
@@ -21,15 +23,19 @@ While editing a definition, the previous preview stays visible until the current
 
 A trailing semicolon is allowed in a batch: `width=30mm; height=width/2;`.
 
-Names separated by underscores form virtual groups: `box_wall_thickness` appears as `box.wall.thickness`. Both forms work in input. `dN` dimensions appear under **Model parameters**. Driven sketch dimensions are read-only. Click an editable value to edit it; **Enter** validates and applies, and **Escape** cancels. Renaming an editable parameter updates references without changing matching words inside quoted text.
+Names separated by underscores form virtual groups. The name `box_wall_thickness` appears as `box.wall.thickness` and both forms work in input. **Model parameters** shows dimensions by component and creating Timeline operation, when Fusion exposes their owners. Click an editable value and press **Enter** to validate and apply, or **Escape** to cancel. Driven sketch dimensions are read-only. Renaming a parameter updates references and keeps matching words inside quoted text.
+
+Under **Named parameters**, hover over a user parameter or virtual group, or focus the row, to reveal **+**. Enter a child definition such as `width=4 mm` under `box` to create `box_width`. A batch can refer to its other definitions by their local names. Press **Enter** to validate and create, **Tab** to accept a suggestion, or **Escape** to close. The editor rejects changes that would overwrite existing parameters. **Model parameters** supports editing values Fusion allows.
+
+In a direct-modeling design, the **Direct modeling** banner offers **Switch To Parametric**. This changes the design’s modeling mode and enables parametric workflows that require Timeline history.
 
 Drag an editable parameter by its name onto an existing virtual group to move it there. The drop preview shows the resulting native name: moving `box_width` into `tray.inner` renames it to `tray_inner_width`. Drop onto **Named parameters** to return it to the root (`width`). Only the dragged parameter is renamed. A conflicting name blocks the move; **Escape** or releasing outside a group cancels. Clicking the name still opens manual renaming.
 
-Click a group name to rename the entire subtree, including groups without a value. Edit the full underscore-separated prefix (`box_inner` → `tray_inside`), then press **Enter**; **Escape** cancels. Every nested parameter receives the new prefix, and saved variant formulas and column names follow the rename. A group that also has its own value renames that parameter too. Conflicting names, read-only members, or a changed group block the operation before writing.
+Click a group name to rename its subtree. Edit only that level’s name: in `box.inner`, changing `inner` to `inside` keeps the group under `box` and changes its native prefix to `box_inside`. Press **Enter** to save or **Escape** to cancel. The rename includes the group’s own parameter if present and updates its nested parameters, saved variant formulas, and column names. A conflicting name, a read-only member, or a stale group blocks the operation.
 
 Drag a group by its name onto another group to move the whole subtree, including all nested groups and parameters. For example, moving `box` onto `tray` changes `box_inner_depth` to `tray_box_inner_depth`. Drop the group onto **Named parameters** to return it to the root. Its own value, if present, moves too. The preview shows the new prefix. Occupied destination names or groups and dropping inside the source subtree are rejected; **Escape** cancels.
 
-Right-click a parameter row and choose **Copy parameter reference** to copy its full native name, such as `box_wall_thickness`, for pasting into Fusion expression fields. Virtual groups are not parameters and have no copy action. Text editors retain their standard context menu.
+Right-click a parameter row and choose **Copy parameter reference** to copy its full native name, such as `box_wall_thickness`, for pasting into Fusion.
 
 IntelliSense offers model dimensions such as `d1` only when the current token is exactly `d` or `D`, on either side of an assignment. Typing `de`, `d1`, or a number hides those suggestions; existing dimension names remain valid in expressions.
 
@@ -124,7 +130,7 @@ Click **Delete selected…**, review the count and confirm **Delete parameters**
 
 ## Model walkthrough
 
-See the [Cedar & Sage example](DEMO_V2_DRAFT.md) for variant switching, parameter-and-group names, and text formulas on a feeder model.
+See the [Cedar & Sage example](DEMO_V2.md) for variant switching, parameter-and-group names, and text formulas on a feeder model.
 
 ### Find References
 

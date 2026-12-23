@@ -14,6 +14,8 @@ Default mapping splits each single underscore into a path segment, with flat fal
 
 Editor expression `box.size * box.width` compiles to `box_size * box_width`; reading from Fusion reverses this translation. New definition targets are resolved with `resolveParameterTarget` (e.g. `box.volume` → `box_volume`). Strings, numeric literals and unknown native functions are preserved.
 
+The child editor opened with **+** in **Named parameters** resolves definitions relative to the selected group. For example, `size=3 mm; area=size*size` under `box` creates `box_size` and `box_area`, and the second expression refers to `box_size`. In that editor, **Tab** accepts a completion and **Enter** validates the batch. The editor diagnostics follow the interface language.
+
 ```ts
 import { ParameterIndex, compileExpression, displayExpression, resolveParameterTarget } from './src/intellisense.js';
 import { parameterAutocomplete } from './src/codemirror.js';

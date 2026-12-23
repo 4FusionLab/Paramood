@@ -1,6 +1,6 @@
 # Model-wide variant table (2.0)
 
-[Русская версия](VARIANTS_V2.ru.md)
+**English** · [Русский](VARIANTS_V2.ru.md) · [Deutsch](VARIANTS_V2.de.md) · [Français](VARIANTS_V2.fr.md) · [简体中文](VARIANTS_V2.zh.md)
 
 Paramood 2.0.0 is available on the [Releases page](https://github.com/4FusionLab/Paramood/releases/tag/v2.0.0).
 

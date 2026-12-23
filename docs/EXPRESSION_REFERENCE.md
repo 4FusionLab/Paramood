@@ -1,6 +1,10 @@
 # Fusion expression reference
 
+**English** · [Русский](EXPRESSION_REFERENCE.ru.md) · [Deutsch](EXPRESSION_REFERENCE.de.md) · [Français](EXPRESSION_REFERENCE.fr.md) · [简体中文](EXPRESSION_REFERENCE.zh.md)
+
 Paramood uses the case-sensitive Autodesk Fusion expression language. This reference and the editor share the metadata in `Paramood/core/expression_catalog.json`.
+
+When entering a numeric expression, a decimal can start with a dot. Fusion stores `.2 mm` as `0.2 mm` and `-.2 mm` as `-0.2 mm`.
 
 ## Functions
 
@@ -394,7 +398,7 @@ Native quote and symbol suffixes are accepted: `1"`, `1'`, `2 µ`, and `30 °`. 
 
 Typing `(` opens the function signature. The current argument is emphasized; `;` advances it. Nested calls, grouped expressions, cursor movement, and editing existing formulas update the signature. Closing a nested call restores the outer signature. Descriptions, argument dimensions, restrictions, return types, and examples fit a narrow palette and scroll when necessary.
 
-Confirmed errors receive a wavy underline and an English explanation on hover: unknown calls and completed parameter references, unknown unit abbreviations, wrong argument counts, clearly incompatible argument dimensions, commas, invalid operators, extra closing parentheses, and calling a constant. Missing trailing arguments, opening parentheses, strings, and identifier prefixes are treated as unfinished input. Dimension diagnostics intentionally cover only expressions whose types can be established locally; Preview and Apply remain the authoritative full validation steps. An unclosed opening parenthesis is reported by Preview rather than while typing.
+Confirmed errors receive a wavy underline and an explanation in the selected interface language on hover: unknown calls and completed parameter references, unknown unit abbreviations, wrong argument counts, clearly incompatible argument dimensions, commas, invalid operators, extra closing parentheses, and calling a constant. Missing trailing arguments, opening parentheses, strings, and identifier prefixes are treated as unfinished input. Dimension diagnostics intentionally cover only expressions whose types can be established locally; Preview and Apply remain the authoritative full validation steps. An unclosed opening parenthesis is reported by Preview rather than while typing.
 
 ## Native evaluation and random expressions
 
@@ -426,4 +430,4 @@ The pure offline evaluator is retained for host-independent tests and unit algeb
 - [FusionUnitsManager](https://autodeskfusion360.github.io/FusionAPIReference/Fusion_API_Documentation/files/FusionUnitsManager.htm)
 - [CodeMirror tooltip API](https://codemirror.net/docs/ref/#view.showTooltip)
 
-The Autodesk reference contains loose type descriptions for `sign` and `exp`; Paramood documents their observed numeric behavior. `sign(-2)=0`, `sign(0)=0`, halfway rounding away from zero, two-argument min/max, and angle-valued inverse hyperbolic functions were checked in Fusion 2706.1.17 on macOS. See [native acceptance evidence](EXPRESSION_ACCEPTANCE.md).
+The Autodesk reference contains loose type descriptions for `sign` and `exp`; Paramood documents their observed numeric behavior. `sign(-2)=0`, `sign(0)=0`, halfway rounding away from zero, two-argument `min`/`max`, and angle-valued inverse hyperbolic functions were checked in Fusion 2706.1.17 on macOS. See [native acceptance evidence](EXPRESSION_ACCEPTANCE.md).
