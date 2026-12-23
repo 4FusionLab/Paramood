@@ -3,7 +3,14 @@
   "type": "addin",
   "id": "a9bb74fa-fade-4ff1-8dfd-976eef745994",
   "author": "Pavel Kuznetsov",
-  "description": { "": "Quick access to Fusion design parameters." },
+  "description": {
+    "": "Quick access to Fusion design parameters.",
+    "1028": "快速存取 Fusion 設計參數。",
+    "1031": "Schnellzugriff auf Fusion-Konstruktionsparameter.",
+    "1036": "Accès rapide aux paramètres de conception Fusion.",
+    "1049": "Быстрый доступ к параметрам проекта Fusion.",
+    "2052": "快速访问 Fusion 设计参数。"
+  },
   "version": "1.3.1",
   "runOnStartup": true,
   "supportedOS": "windows|mac",

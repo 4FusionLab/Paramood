@@ -1,4 +1,5 @@
 import type { ModelState, Variant, VariantColumn, Parameter } from './bridge';
+import type { Translate } from './i18n';
 
 export type TableRow = Omit<Variant, 'id'> & { id?: string; key: string };
 export type TableDraft = {
@@ -46,25 +47,28 @@ export function moveItem<T>(items: T[], from: number, to: number): T[] {
   return result;
 }
 
-export function tableProblem(draft: TableDraft): string | undefined {
+export function tableProblem(draft: TableDraft, t: Translate): string | undefined {
   if (draft.rows.length && !draft.columns.length)
-    return 'Select at least one parameter or feature.';
+    return t('Select at least one parameter or feature.');
   const names = new Set<string>();
   for (const row of draft.rows) {
     const name = row.name.trim().toLocaleLowerCase();
     if (!name || row.name.trim().length > 120)
-      return 'Enter a name for every variant (up to 120 characters).';
-    if (names.has(name)) return 'Variant names must be unique.';
+      return t('Enter a name for every variant (up to 120 characters).');
+    if (names.has(name)) return t('Variant names must be unique.');
     names.add(name);
     for (const c of draft.columns) {
       if (c.missing)
-        return `Missing from model: ${c.name}. Remove it from the configured set to continue.`;
+        return t('Missing from model: {name}. Remove it from the configured set to continue.', {
+          name: c.name,
+        });
       if (c.kind === 'parameter') {
         const p = row.parameters.find((p) => p.entityToken === c.entityToken);
-        if (!p || !p.expression.trim() || p.missing) return `Fill ${row.name} / ${c.name}.`;
+        if (!p || !p.expression.trim() || p.missing)
+          return t('Fill {row} / {column}.', { row: row.name, column: c.name });
       } else {
         const f = row.features?.find((f) => f.entityToken === c.entityToken);
-        if (!f || f.missing) return `Fill ${row.name} / ${c.name}.`;
+        if (!f || f.missing) return t('Fill {row} / {column}.', { row: row.name, column: c.name });
       }
     }
   }

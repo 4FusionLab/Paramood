@@ -15,6 +15,7 @@ import {
   ChevronsUpDown,
   Table2,
   Search,
+  Plus,
 } from 'lucide-preact';
 import type { ModelParameterTree, Parameter } from './bridge';
 import { FindReferences } from './find-references';
@@ -53,12 +54,22 @@ import {
 } from './parameter-tree';
 type Node = ParameterNode<Parameter>;
 type ParameterSection = 'named' | 'favorites' | 'model';
-type RenameSession = {
-  active: symbol | null;
+type RenderChildEditor = (prefix: string, close: () => void) => ComponentChildren;
+type TreeEditorSession = {
+  activeRename: symbol | null;
   open: (id: symbol) => void;
   close: (id: symbol) => void;
+  activeChild: symbol | null;
+  selectChild: (id: symbol | null) => void;
+  renderChild?: RenderChildEditor;
 };
-const RenameContext = createContext<RenameSession>({ active: null, open() {}, close() {} });
+const TreeEditorContext = createContext<TreeEditorSession>({
+  activeRename: null,
+  activeChild: null,
+  open() {},
+  close() {},
+  selectChild() {},
+});
 
 type Expansion = {
   open: boolean;
@@ -109,17 +120,31 @@ function Branch({
     ? expansion.states[expansionPath]
     : expansion.open;
   const setOpen = (value: boolean) => expansion.toggle(expansionPath, value);
-  const renameSession = useContext(RenameContext);
+  const session = useContext(TreeEditorContext);
   const renameId = useRef(Symbol('rename'));
   const renameInput = useRef<HTMLInputElement>(null);
-  const renaming = renameSession.active === renameId.current;
+  const renaming = session.activeRename === renameId.current;
   const setRenaming = (active: boolean) =>
-    active ? renameSession.open(renameId.current) : renameSession.close(renameId.current);
+    active ? session.open(renameId.current) : session.close(renameId.current);
   useLayoutEffect(() => {
     if (renaming) renameInput.current?.focus({ preventScroll: true });
   }, [renaming]);
   const [newName, setNewName] = useState('');
   const parameter = node.parameter;
+  const addButton = useRef<HTMLButtonElement>(null);
+  const childId = useRef(Symbol('child parameter'));
+  const prefix = parameter?.name ?? path.replaceAll('.', '_');
+  const canAddChild =
+    session.renderChild &&
+    section !== 'model' &&
+    parameter?.kind !== 'model' &&
+    !node.modelGroup &&
+    parameterGroupPaths(`${prefix}_item`).length > 0;
+  const addingChild = session.activeChild === childId.current;
+  const closeChild = () => {
+    session.selectChild(null);
+    addButton.current?.focus({ preventScroll: true });
+  };
   // Favorites groups provide context while parameter actions still target one native parameter.
   const isGroup = section === 'named' && (node.isGroup ?? node.children.size > 0);
   const groupRename = isGroup && !!onRenameGroup;
@@ -302,6 +327,25 @@ function Branch({
             )}
           </span>
         )}
+        {canAddChild && (
+          <button
+            ref={addButton}
+            class="icon parameter-add-child"
+            aria-label={t('Add parameter under {name}', { name: path })}
+            aria-expanded={addingChild}
+            title={t('Add nested parameter')}
+            disabled={busy}
+            onClick={() => {
+              if (addingChild) closeChild();
+              else {
+                (document.activeElement as HTMLElement | null)?.blur();
+                session.selectChild(childId.current);
+              }
+            }}
+          >
+            <Plus size={14} />
+          </button>
+        )}
         {parameter && (
           <>
             {editingName === parameter.name ? (
@@ -347,6 +391,7 @@ function Branch({
           </>
         )}
       </div>
+      {canAddChild && addingChild && session.renderChild?.(prefix, closeChild)}
       <Collapsible open={open && node.children.size > 0} class="tree-children" animate={animate}>
         <AnimatedList
           items={sortedChildren(node, sort)}
@@ -374,6 +419,7 @@ export function ParameterList({
   busy,
   editingName,
   editor,
+  renderChildEditor,
 }: {
   parameters: Parameter[];
   modelTree?: ModelParameterTree;
@@ -389,8 +435,10 @@ export function ParameterList({
   onRenameGroup?: (group: string, newGroup: string) => Promise<boolean>;
   editingName?: string;
   editor?: ComponentChildren;
+  renderChildEditor?: RenderChildEditor;
 }) {
   const [activeRename, setActiveRename] = useState<symbol | null>(null);
+  const [activeChild, setActiveChild] = useState<symbol | null>(null);
   const [context, setContext] = useState<{ name: string; x: number; y: number } | null>(null);
   const moving = useParameterDrag(parameters, onRename, busy, editor, onRenameGroup);
   const menu = useRef<HTMLDivElement>(null);
@@ -585,11 +633,14 @@ export function ParameterList({
     );
   };
   return (
-    <RenameContext.Provider
+    <TreeEditorContext.Provider
       value={{
-        active: activeRename,
+        activeRename,
         open: setActiveRename,
         close: (id) => setActiveRename((current) => (current === id ? null : current)),
+        activeChild,
+        selectChild: setActiveChild,
+        renderChild: renderChildEditor,
       }}
     >
       <section
@@ -812,6 +863,6 @@ export function ParameterList({
           )}
         </div>
       </section>
-    </RenameContext.Provider>
+    </TreeEditorContext.Provider>
   );
 }

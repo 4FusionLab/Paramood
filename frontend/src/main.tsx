@@ -6,6 +6,7 @@ import { useEffect, useRef, useState } from 'preact/hooks';
 import { Calculator, Check, Copy, History, ListTree, PanelBottom, X } from 'lucide-preact';
 import { ParameterList, expressionWithoutUnit } from './parameter-list';
 import { ExpressionEditor } from './editor';
+import { ChildParameterEditor } from './child-parameter-editor';
 import { prepareInlineEdit } from './inline-edit';
 import {
   onAppearanceChanged,
@@ -437,9 +438,8 @@ export function App() {
     return () => window.clearTimeout(timer);
   }, [expression, model, loading]);
   async function apply() {
-    const id = doc.current,
-      draftId = lastDocument.current,
-      submitted = textRef.current;
+    const id = doc.current;
+    const submitted = textRef.current;
     if (
       !id ||
       !previewReady ||
@@ -454,33 +454,47 @@ export function App() {
           : null,
         submitted,
         id,
-      ) ||
-      busyRef.current ||
-      loading
+      )
     )
       return;
+    try {
+      await applyParameters(id, submitted, preview!.snapshotToken, () => {
+        if (textRef.current === submitted) setText('');
+      });
+    } catch (e) {
+      setPreview(null);
+      setProblem(`${message(e)} ${t('Review the refreshed preview before trying again.')}`);
+      setPreviewRevision((x) => x + 1);
+    }
+  }
+  async function applyParameters(
+    id: string,
+    submitted: string,
+    snapshotToken: string,
+    onSuccess?: () => void,
+  ) {
+    if (doc.current !== id || busyRef.current || loading) return false;
+    const draftId = lastDocument.current;
     busyRef.current = true;
     setBusy(true);
     setProblem('');
     try {
       const applied = await request<ApplyResult>(
         'parameters.apply',
-        { text: submitted, snapshotToken: preview!.snapshotToken },
+        { text: submitted, snapshotToken },
         id,
       );
       if (refreshFlight.current) await refreshFlight.current;
-      if (doc.current !== id) return;
-      if (textRef.current === submitted) setText('');
+      if (doc.current !== id || lastDocument.current !== draftId) return false;
+      onSuccess?.();
       await refreshOnFocus(true);
       if (doc.current === id && lastDocument.current === draftId && applied?.created?.length)
         setCreatedParameters(applied.created);
+      return doc.current === id && lastDocument.current === draftId;
     } catch (e) {
       if (refreshFlight.current) await refreshFlight.current;
-      if (doc.current === id) {
-        setPreview(null);
-        setProblem(`${message(e)} Review the refreshed preview before trying again.`);
-        setPreviewRevision((x) => x + 1);
-      }
+      if (doc.current === id && lastDocument.current === draftId) throw e;
+      return false;
     } finally {
       busyRef.current = false;
       setBusy(false);
@@ -1131,6 +1145,19 @@ export function App() {
               modelTree={model?.modelTree}
               createdParameters={createdParameters}
               documentId={model?.documentId ?? undefined}
+              renderChildEditor={
+                available && model
+                  ? (prefix, close) => (
+                      <ChildParameterEditor
+                        prefix={prefix}
+                        model={model}
+                        busy={busy}
+                        onApply={applyParameters}
+                        onCancel={close}
+                      />
+                    )
+                  : undefined
+              }
               onDelete={(parameter) => void deleteParameter(parameter)}
               onCleanup={() => {
                 const id = doc.current;

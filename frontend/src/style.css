@@ -557,7 +557,8 @@ kbd {
   padding-top: 6px;
 }
 .cm-tooltip.cm-tooltip-autocomplete,
-.cm-tooltip.cm-completionInfo {
+.cm-tooltip.cm-completionInfo,
+.cm-tooltip.cm-tooltip-hover {
   color: var(--text);
   background: var(--surface);
   border: 1px solid var(--border);
@@ -700,6 +701,29 @@ kbd {
   margin-left: 14px;
   border-left: 1px solid var(--border);
 }
+.parameter-add-child {
+  flex: none;
+  padding: 2px;
+}
+.child-parameter-editor {
+  /* Match the text column after the toggle and favorite slots in parameter rows. */
+  padding: 2px 4px;
+  padding-inline-start: 15px;
+}
+.child-parameter-input {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+.child-parameter-input .parameter-edit {
+  flex: 1;
+  min-width: 0;
+  margin-left: 0;
+  text-align: left;
+}
+.child-parameter-input > .icon {
+  padding: 2px;
+}
 .model-parameters {
   border-top: 1px solid var(--border);
   margin-top: 8px;
@@ -745,7 +769,7 @@ kbd {
 .expression-editor.parameter-edit .cm-editor .cm-scroller .cm-content {
   min-height: 0;
   padding: 2px 4px;
-  text-align: right;
+  text-align: inherit;
 }
 @media (min-width: 640px) {
   #app,
@@ -782,12 +806,15 @@ kbd {
 .parameter-delete-spacer {
   flex: 0 0 23px;
 }
+.parameter-add-child,
 .parameter-delete,
 .parameter-references {
   opacity: 0;
   pointer-events: none;
   flex-shrink: 0;
 }
+.tree-row:hover > .parameter-add-child,
+.parameter-add-child:focus-visible,
 .tree-row:hover .parameter-delete,
 .tree-row:focus-within .parameter-delete,
 .tree-row:hover .parameter-references,
@@ -796,6 +823,7 @@ kbd {
   pointer-events: auto;
 }
 @media (hover: none) {
+  .parameter-add-child,
   .parameter-delete,
   .parameter-references {
     opacity: 1;

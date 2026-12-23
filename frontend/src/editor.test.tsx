@@ -14,6 +14,7 @@ import { completions, ExpressionEditor } from './editor';
 import { EditorState } from '@codemirror/state';
 import { undo } from '@codemirror/commands';
 import { unitCompletionFrom } from '../../src/expression-language';
+import { LocaleContext, useTranslation, type Locale } from './i18n';
 
 let host: HTMLDivElement;
 beforeEach(() => {
@@ -743,6 +744,64 @@ describe('Fusion builtin editor integration', () => {
     expect(dom.querySelector('strong')?.textContent).toBe('exponent');
     expect(tooltipAt(text.length)).toBeUndefined();
   });
+  it('updates editor copy and diagnostics when the language changes without losing undo history', () => {
+    const text = 'probe=pow(2, 3)';
+    const parameters: [] = [];
+    function LocalizedEditor() {
+      const t = useTranslation();
+      const [value, setValue] = useState(text);
+      return (
+        <ExpressionEditor
+          batch
+          label={t('Expression')}
+          hint={t('Expression')}
+          parameters={parameters}
+          value={value}
+          onChange={setValue}
+        />
+      );
+    }
+    const show = (locale: Locale) =>
+      act(() =>
+        render(
+          <LocaleContext.Provider value={locale}>
+            <LocalizedEditor />
+          </LocaleContext.Provider>,
+          host,
+        ),
+      );
+    show('en');
+    const content = host.querySelector<HTMLElement>('.cm-content')!;
+    const view = EditorView.findFromDOM(content)!;
+    act(() => {
+      view.dispatch({
+        changes: { from: text.length, insert: ' + 1' },
+        selection: { anchor: text.indexOf('2') },
+        userEvent: 'input.type',
+      });
+    });
+    show('de');
+
+    expect(host.querySelector('.cm-content')).toBe(content);
+    expect(content.getAttribute('aria-label')).toBe('Ausdruck');
+    expect(view.state.doc.toString()).toBe(`${text} + 1`);
+    expect(view.state.selection.main.head).toBe(text.indexOf('2'));
+    expect(
+      Array.from(host.querySelectorAll('.token-error'))
+        .find((token) => token.textContent === ',')
+        ?.getAttribute('title'),
+    ).toContain('Semikolon');
+    const tooltip = view.state.field(expressionSignatureHelp)[0]?.create(view).dom;
+    expect(tooltip?.textContent).toContain('Potenziert die Basis');
+    expect(tooltip?.querySelector('.expression-signature-label')?.textContent).toBe(
+      'pow(base; exponent)',
+    );
+    act(() => {
+      undo(view);
+    });
+    expect(view.state.doc.toString()).toBe(text);
+  });
+
   it('marks confirmed diagnostic ranges and preserves scientific notation', () => {
     mount({ text: 'probe=pow(2, 3) + 1e-3' });
     expect(
