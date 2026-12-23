@@ -1,8 +1,10 @@
+import { useTranslation } from './i18n';
 import { useEffect, useRef } from 'preact/hooks';
 import { X } from 'lucide-preact';
 import { motionAllowed } from './motion';
 
 export function Notice({ text, onDismiss }: { text: string; onDismiss: () => void }) {
+  const t = useTranslation();
   const element = useRef<HTMLDivElement>(null);
   const exit = useRef<Animation | null>(null);
   const fallback = useRef<number | undefined>(undefined);
@@ -50,7 +52,7 @@ export function Notice({ text, onDismiss }: { text: string; onDismiss: () => voi
   return (
     <div ref={element} class="notice" role="status">
       {text}
-      <button class="icon" aria-label="Dismiss" onClick={close}>
+      <button class="icon" aria-label={t('Dismiss')} onClick={close}>
         <X size={13} />
       </button>
     </div>

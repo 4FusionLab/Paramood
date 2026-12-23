@@ -23,6 +23,7 @@ def dispatch(adapter, message):
             raise BridgeError('BAD_REQUEST', 'Payload must be an object.')
         if action not in {
             'state.get',
+            'selection.status.get',
             'parameters.preview',
             'parameters.apply',
             'parameters.delete',

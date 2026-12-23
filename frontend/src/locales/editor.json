@@ -1,0 +1,42 @@
+{
+  "de": {
+    "Copy": "Kopieren",
+    "Cut": "Ausschneiden",
+    "Paste": "Einfügen",
+    "Text editing": "Textbearbeitung",
+    "Use the keyboard shortcut or Shift + right-click for the system menu.": "Verwenden Sie das Tastenkürzel oder Umschalt + Rechtsklick für das Systemmenü.",
+    "any": "beliebig",
+    "boolean": "boolesch",
+    "numeric": "numerisch"
+  },
+  "fr": {
+    "Copy": "Copier",
+    "Cut": "Couper",
+    "Paste": "Coller",
+    "Text editing": "Édition de texte",
+    "Use the keyboard shortcut or Shift + right-click for the system menu.": "Utilisez le raccourci clavier ou Maj + clic droit pour le menu système.",
+    "any": "quelconque",
+    "boolean": "booléen",
+    "numeric": "numérique"
+  },
+  "ru": {
+    "Copy": "Копировать",
+    "Cut": "Вырезать",
+    "Paste": "Вставить",
+    "Text editing": "Редактирование текста",
+    "Use the keyboard shortcut or Shift + right-click for the system menu.": "Используйте сочетание клавиш или Shift + ПКМ для системного меню.",
+    "any": "любой",
+    "boolean": "логический",
+    "numeric": "числовой"
+  },
+  "zh": {
+    "Copy": "复制",
+    "Cut": "剪切",
+    "Paste": "粘贴",
+    "Text editing": "文本编辑",
+    "Use the keyboard shortcut or Shift + right-click for the system menu.": "请使用键盘快捷键，或按住 Shift 点击鼠标右键打开系统菜单。",
+    "any": "任意",
+    "boolean": "布尔值",
+    "numeric": "数值"
+  }
+}

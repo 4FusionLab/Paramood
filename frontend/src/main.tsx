@@ -3,11 +3,13 @@ import { keptDependencyOwner, updateCleanupSelection } from './cleanup-selection
 import { incompleteExpression } from '../../src/expression-language';
 import { render, type ComponentChildren } from 'preact';
 import { useEffect, useRef, useState } from 'preact/hooks';
-import { Calculator, Copy, History, ListTree, PanelBottom, X } from 'lucide-preact';
+import { Calculator, Check, Copy, History, ListTree, PanelBottom, X } from 'lucide-preact';
 import { ParameterList, expressionWithoutUnit } from './parameter-list';
 import { ExpressionEditor } from './editor';
 import { prepareInlineEdit } from './inline-edit';
 import {
+  onAppearanceChanged,
+  onSelectionStatus,
   onStateChanged,
   onParametersPrefill,
   request,
@@ -23,10 +25,32 @@ import './style.css';
 import { canApplyPreview } from './guards';
 import { VariantsControl } from './variants';
 import { copyText } from './clipboard';
+import { usePaletteContextMenu } from './palette-context-menu';
 import { hasAssignment } from './expression-syntax';
 import { Notice } from './notice';
+import { LocaleContext, translator, useTranslation, type Locale } from './i18n';
 import { Presence } from './presence';
 import { useChangeMotion, valueHighlight } from './motion';
+import {
+  PaletteSettings,
+  PaletteSettingsButton,
+  readPaletteMode,
+  readPaletteTint,
+  type PaletteMode,
+} from './palette-settings';
+import {
+  initialPaletteView,
+  isPaletteAppearance,
+  isPaletteLanguage,
+  palettePreferencesKey,
+  usePaletteAppearance,
+  readPalettePreferences,
+  saveLastPaletteView,
+  savePalettePreferences,
+  type PaletteAppearance,
+  type PalettePreferences,
+  type PaletteView,
+} from './palette-preferences';
 
 function Section({ title, children }: { title: string; children: ComponentChildren }) {
   return (
@@ -42,7 +66,86 @@ function previewValue(value: string | number | undefined): string | number {
   // Suppress binary conversion noise without changing the value sent back to Fusion.
   return typeof value === 'number' ? Number(value.toPrecision(15)) : (value ?? '');
 }
+function selectionStatusValue(text: string): string {
+  const count = /^(\d+)\s+selections?$/i.exec(text.trim());
+  if (count) return count[1];
+
+  // Fusion provides formatted text. Only copy an unambiguous single measurement.
+  const measurement = /^[^|:\r\n]+\|[^|:\r\n]+:\s*([^|:;\r\n]+)$/.exec(text.trim());
+  const value = measurement?.[1].trim() ?? '';
+  const numberWithUnit =
+    /^[+\-−]?(?:\d+(?:[.,]\d+|[ \u00a0\u202f]\d{3})*|[.,]\d+)(?:e[+-]?\d+)?(?:\s*[\p{L}°%′″'"]+(?:\^\d+|[²³])?)?$/iu;
+  return numberWithUnit.test(value) ? value : '';
+}
+function SelectionStatusBar({ documentId }: { documentId?: string | null }) {
+  const t = useTranslation();
+  const [text, setText] = useState('');
+  const [copyFeedback, setCopyFeedback] = useState<{ text: string; copied: boolean }>();
+  const value = selectionStatusValue(text);
+  useEffect(() => {
+    if (!documentId) return;
+    let acceptInitial = true;
+    const unsubscribe = onSelectionStatus((status) => {
+      if (status.documentId !== documentId) return;
+      acceptInitial = false;
+      setText(status.text);
+    });
+    void request<{ text: string }>('selection.status.get', {}, documentId)
+      .then((status) => {
+        if (acceptInitial && typeof status?.text === 'string') setText(status.text);
+      })
+      .catch(() => {});
+    return () => {
+      acceptInitial = false;
+      unsubscribe();
+    };
+  }, [documentId]);
+  useEffect(() => {
+    if (!copyFeedback) return;
+    const timer = window.setTimeout(() => setCopyFeedback(undefined), 1800);
+    return () => window.clearTimeout(timer);
+  }, [copyFeedback]);
+  async function copySelection() {
+    try {
+      await copyText(value);
+      setCopyFeedback({ text, copied: true });
+    } catch {
+      setCopyFeedback({ text, copied: false });
+    }
+  }
+  const copied = copyFeedback?.text === text ? copyFeedback.copied : undefined;
+  const feedback =
+    copied === undefined ? '' : copied ? t('Copied to clipboard.') : t('Copy failed.');
+  const CopyIcon = copied === undefined ? Copy : copied ? Check : X;
+  return (
+    <footer class="selection-status" data-has-selection={text ? '' : undefined}>
+      <span
+        class="selection-status-text"
+        role="status"
+        aria-label={t('Fusion selection')}
+        title={text}
+      >
+        {text}
+      </span>
+      {value && (
+        <button
+          class="icon selection-status-copy"
+          type="button"
+          aria-label={t('Copy selection value')}
+          title={feedback || t('Copy selection value')}
+          onClick={() => void copySelection()}
+        >
+          <CopyIcon size={13} aria-hidden="true" />
+        </button>
+      )}
+      <span class="sr-only" role="status">
+        {feedback}
+      </span>
+    </footer>
+  );
+}
 export function App() {
+  const mode = window.location.hash === '#cleanup' ? 'cleanup' : 'parameters';
   const [model, setModel] = useState<ModelState | null>(null),
     [loading, setLoading] = useState(true),
     [busy, setBusy] = useState(false),
@@ -56,7 +159,39 @@ export function App() {
     [previewText, setPreviewText] = useState(''),
     [previewDoc, setPreviewDoc] = useState(''),
     [previewRevision, setPreviewRevision] = useState(0);
-  const [view, setView] = useState<'editor' | 'list' | 'hybrid'>('hybrid');
+  const [preferences, setPreferences] = useState(readPalettePreferences);
+  const preferencesRef = useRef(preferences);
+  const [systemLanguage, setSystemLanguage] = useState<Locale>();
+  const [cleanupAppearance, setCleanupAppearance] = useState<PaletteAppearance>();
+  const locale = usePaletteAppearance(cleanupAppearance ?? preferences, systemLanguage);
+  const t = translator(locale);
+  const paletteMenu = usePaletteContextMenu(t, showNotice);
+  useEffect(() => {
+    function syncPreferences(event: StorageEvent) {
+      if (event.key === palettePreferencesKey || event.key === null) {
+        preferencesRef.current = readPalettePreferences();
+        setPreferences(preferencesRef.current);
+      }
+    }
+    window.addEventListener('storage', syncPreferences);
+    return () => window.removeEventListener('storage', syncPreferences);
+  }, []);
+  const [view, setView] = useState(() => initialPaletteView(preferences.defaultView));
+  const settingsDialog = useRef<HTMLDialogElement>(null);
+  function chooseView(next: PaletteView) {
+    setView(next);
+    saveLastPaletteView(next);
+  }
+  function changePreferences(patch: Partial<PalettePreferences>) {
+    const previous = preferencesRef.current;
+    const next = { ...previous, ...patch };
+    if (next.defaultView === 'last' && previous.defaultView !== 'last') {
+      saveLastPaletteView(view);
+    }
+    preferencesRef.current = next;
+    setPreferences(next);
+    savePalettePreferences(next);
+  }
   const [createdParameters, setCreatedParameters] = useState<string[]>();
   const [feedbackDismissed, setFeedbackDismissed] = useState(false);
   const [noticeVersion, setNoticeVersion] = useState(0);
@@ -76,7 +211,19 @@ export function App() {
   const resultFeedback = useChangeMotion(result?.formatted ?? '', valueHighlight, 500);
   const [history, setHistory] = useState<string[]>([]),
     [showHistory, setShowHistory] = useState(false);
-  const mode = window.location.hash === '#cleanup' ? 'cleanup' : 'parameters';
+  const { language, colorScheme } = preferences;
+  useEffect(() => {
+    if (mode === 'parameters' && !loading && window.adsk?.fusionSendData)
+      void request('appearance.set', { language, colorScheme }).catch(() => {});
+  }, [language, colorScheme, locale, mode, loading]);
+  useEffect(() => {
+    if (mode === 'cleanup') return onAppearanceChanged(setCleanupAppearance);
+  }, [mode]);
+  const [paletteMode, setPaletteMode] = useState<PaletteMode>(() =>
+    mode === 'parameters' ? readPaletteMode() : 'opaque',
+  );
+  const [tint, setTint] = useState(() => (mode === 'parameters' ? readPaletteTint() : undefined));
+  const [paletteTransparent, setPaletteTransparent] = useState<boolean>();
   const [cleanup, setCleanup] = useState<CleanupItem[] | null>(null),
     [cleanupSnapshot, setCleanupSnapshot] = useState(''),
     [filter, setFilter] = useState(''),
@@ -117,8 +264,12 @@ export function App() {
     setConfirm(false);
     setConfirmPrefill(null);
     try {
-      const next = await request<ModelState>('state.get');
+      const { systemLanguage, paletteAppearance, ...next } = await request<ModelState>('state.get');
       if (gen !== generation.current) return;
+      setSystemLanguage(isPaletteLanguage(systemLanguage) ? systemLanguage : undefined);
+      if (mode === 'cleanup' && isPaletteAppearance(paletteAppearance))
+        setCleanupAppearance(paletteAppearance);
+      setPaletteTransparent(next.paletteTransparent);
       const draftId = next.draftId || next.documentId;
       if (lastDocument.current !== draftId) {
         setProblem('');
@@ -158,9 +309,12 @@ export function App() {
     const gen = generation.current;
     const focusGen = ++focusGeneration.current;
     try {
-      const next = await request<ModelState>('state.get');
+      const { systemLanguage, paletteAppearance, ...next } = await request<ModelState>('state.get');
       if (gen !== generation.current || focusGen !== focusGeneration.current || doc.current !== id)
         return;
+      setSystemLanguage(isPaletteLanguage(systemLanguage) ? systemLanguage : undefined);
+      if (mode === 'cleanup' && isPaletteAppearance(paletteAppearance))
+        setCleanupAppearance(paletteAppearance);
       const current = modelRef.current;
       if (
         !current ||
@@ -338,7 +492,7 @@ export function App() {
     const expression = editText.trim();
     let prepared: ReturnType<typeof prepareInlineEdit>;
     try {
-      prepared = prepareInlineEdit(editing, expression, modelRef.current?.parameters || []);
+      prepared = prepareInlineEdit(editing, expression, modelRef.current?.parameters || [], t);
     } catch (e) {
       setEditError(message(e));
       return;
@@ -420,7 +574,7 @@ export function App() {
       );
       if (refreshFlight.current) await refreshFlight.current;
       if (doc.current === id) {
-        showNotice(`Deleted ${parameter.name}.`);
+        showNotice(t('Deleted {name}.', { name: parameter.name }));
         await refreshOnFocus(true);
       }
     } catch (e) {
@@ -630,23 +784,41 @@ export function App() {
     }
   }
   const selected = cleanup?.filter((x) => x.selected && !x.protected && !x.favorite).length ?? 0;
-  return (
-    <main class={mode === 'parameters' && view === 'hybrid' ? 'hybrid-palette' : ''}>
+  const palette = (
+    <main
+      class={
+        mode === 'parameters'
+          ? `parameters-palette${view === 'hybrid' ? ' hybrid-palette' : ''}`
+          : ''
+      }
+      data-translucent={
+        mode === 'parameters' && paletteTransparent !== false && paletteMode !== 'opaque'
+          ? ''
+          : undefined
+      }
+      data-palette-mode={
+        mode === 'parameters' ? (paletteTransparent === false ? 'opaque' : paletteMode) : undefined
+      }
+      data-custom-tint={mode === 'parameters' && tint ? '' : undefined}
+      data-density={mode === 'parameters' ? preferences.density : undefined}
+      onContextMenu={paletteMenu.open}
+      style={mode === 'parameters' ? { '--palette-tint': tint } : undefined}
+    >
       <div class="context">
         <span class={`dot ${available ? 'online' : ''}`} />
         <div class="model-context">
           <span class="document-name" title={model?.documentName}>
             {loading
-              ? 'Connecting to Fusion…'
+              ? t('Connecting to Fusion…')
               : model?.documentId
-                ? model.documentName || 'Active design'
-                : 'No active design'}
+                ? model.documentName || t('Active design')
+                : t('No active design')}
           </span>
           {model?.defaultLengthUnit && (
             <select
               class="model-unit"
-              aria-label="Model length units"
-              title="Model length units"
+              aria-label={t('Model length units')}
+              title={t('Model length units')}
               value={model.defaultLengthUnit}
               disabled={!available || busy || !model.unitsSnapshotToken}
               onChange={(event) => {
@@ -673,19 +845,19 @@ export function App() {
             key={model.documentId}
             model={model}
             disabled={!available || busy}
-            error={problem}
+            error={t(problem)}
             onAction={modelAction}
           />
         )}
         {mode === 'parameters' && (
-          <div class="view-tabs" role="tablist" aria-label="Palette views">
+          <div class="view-tabs" role="tablist" aria-label={t('Palette views')}>
             <button
               class={`icon ${view === 'hybrid' ? 'active' : ''}`}
               role="tab"
               aria-selected={view === 'hybrid'}
-              aria-label="Hybrid"
-              title="Hybrid"
-              onClick={() => setView('hybrid')}
+              aria-label={t('Hybrid')}
+              title={t('Hybrid')}
+              onClick={() => chooseView('hybrid')}
             >
               <PanelBottom size={15} />
             </button>
@@ -693,9 +865,9 @@ export function App() {
               class={`icon ${view === 'editor' ? 'active' : ''}`}
               role="tab"
               aria-selected={view === 'editor'}
-              aria-label="Calculator"
-              title="Calculator"
-              onClick={() => setView('editor')}
+              aria-label={t('Calculator')}
+              title={t('Calculator')}
+              onClick={() => chooseView('editor')}
             >
               <Calculator size={15} />
             </button>
@@ -703,26 +875,44 @@ export function App() {
               class={`icon ${view === 'list' ? 'active' : ''}`}
               role="tab"
               aria-selected={view === 'list'}
-              aria-label="Parameter list"
-              title="Parameter list"
-              onClick={() => setView('list')}
+              aria-label={t('Parameter list')}
+              title={t('Parameter list')}
+              onClick={() => chooseView('list')}
             >
               <ListTree size={15} />
             </button>
           </div>
         )}
+        {mode === 'parameters' && view === 'list' && (
+          <PaletteSettingsButton onOpen={() => settingsDialog.current?.showModal()} />
+        )}
+        {mode === 'cleanup' && (
+          <button
+            class="icon"
+            aria-label={t('Close cleanup')}
+            title={t('Close cleanup')}
+            disabled={busy}
+            onClick={() =>
+              void request('cleanup.close', {}, model?.documentId ?? undefined).catch((e) =>
+                setProblem(message(e)),
+              )
+            }
+          >
+            <X size={15} />
+          </button>
+        )}
       </div>
       {model?.variantsError && (
         <div class="alert" role="alert">
-          {model.variantsError}
+          {t(model.variantsError)}
         </div>
       )}
       {(refreshProblem || problem) && (
         <div class="alert" role="alert">
-          {refreshProblem || problem}
+          {t(refreshProblem || problem)}
           <button
             class="icon"
-            aria-label="Dismiss"
+            aria-label={t('Dismiss')}
             onClick={() => (refreshProblem ? setRefreshProblem('') : setProblem(''))}
           >
             <X size={13} />
@@ -731,16 +921,16 @@ export function App() {
       )}
       {model?.isDirect ? (
         <div class="notice direct-notice">
-          <span role="status">Direct modeling</span>
+          <span role="status">{t('Direct modeling')}</span>
           <button
             disabled={loading || busy}
             onClick={() => void modelAction('document.switchToParametric', {})}
           >
-            Switch To Parametric
+            {t('Switch To Parametric')}
           </button>
         </div>
       ) : (
-        notice && <Notice key={noticeVersion} text={notice} onDismiss={() => setNotice('')} />
+        notice && <Notice key={noticeVersion} text={t(notice)} onDismiss={() => setNotice('')} />
       )}
       {mode === 'parameters' && (
         <div key="parameters-layout" class={`palette-layout view-${view}`}>
@@ -748,20 +938,20 @@ export function App() {
             {(!feedbackDismissed || view !== 'hybrid') && (showHistory || !!text.trim()) && (
               <div
                 class="feedback-sheet"
-                aria-label={assignment ? 'Parameter preview' : 'Calculation result'}
+                aria-label={assignment ? t('Parameter preview') : t('Calculation result')}
                 aria-busy={assignment && !previewReady}
               >
                 {view === 'hybrid' && (
                   <div class="feedback-sheet-header">
                     <strong>
-                      {showHistory ? 'History' : assignment ? 'Preview' : 'Result'}
+                      {showHistory ? t('History') : assignment ? t('Preview') : t('Result')}
                       {assignment && !previewReady && !previewError && (
-                        <span class="preview-update-status"> Updating…</span>
+                        <span class="preview-update-status"> {t('Updating…')}</span>
                       )}
                     </strong>
                     <button
                       class="icon"
-                      aria-label="Close result panel"
+                      aria-label={t('Close result panel')}
                       onClick={() => {
                         setFeedbackDismissed(true);
                         setShowHistory(false);
@@ -773,20 +963,20 @@ export function App() {
                 )}
                 {assignment && !preview && !previewError && (
                   <p class="helper preview-placeholder">
-                    Complete the expression to preview changes.
+                    {t('Complete the expression to preview changes.')}
                   </p>
                 )}
                 {assignment && previewError && (
                   <div class="error" role="alert">
-                    {previewError}
+                    {t(previewError)}
                   </div>
                 )}
                 {assignment && preview && (
                   <div class="preview">
                     <div class="minor-label">
-                      Preview{' '}
+                      {t('Preview')}{' '}
                       <span class="preview-update-status" role="status">
-                        {!previewReady ? 'Updating…' : ''}
+                        {!previewReady ? t('Updating…') : ''}
                       </span>
                     </div>
                     {preview.items.map((item) => (
@@ -796,7 +986,7 @@ export function App() {
                           <span class="formula">{item.expression}</span>
                           {item.message && (
                             <span class={item.estimated ? 'preview-note' : 'error'}>
-                              {item.message}
+                              {t(item.message)}
                             </span>
                           )}
                         </div>
@@ -806,7 +996,7 @@ export function App() {
                             {item.estimated ? '≈ ' : ''}
                             {previewValue(item.value)} {item.unit ?? ''}
                           </span>
-                          <span class={`badge ${item.status.toLowerCase()}`}>{item.status}</span>
+                          <span class={`badge ${item.status.toLowerCase()}`}>{t(item.status)}</span>
                         </div>
                       </div>
                     ))}
@@ -826,28 +1016,28 @@ export function App() {
                         </button>
                       ))
                     ) : (
-                      <span>No calculations yet.</span>
+                      <span>{t('No calculations yet.')}</span>
                     )}
                   </div>
                 )}
                 {mode === 'parameters' && !assignment && !!text.trim() && (
-                  <Section title="Result">
+                  <Section title={t('Result')}>
                     {calcError && (
                       <div class="error" role="alert">
-                        {calcError}
+                        {t(calcError)}
                       </div>
                     )}
                     <div class="result">
                       <div>
-                        <span class="minor-label">Result</span>
+                        <span class="minor-label">{t('Result')}</span>
                         <div ref={resultFeedback} class="result-value">
                           {result?.formatted ?? '—'}
                         </div>
                       </div>
                       <button
                         class="icon"
-                        title="Copy value and unit"
-                        aria-label="Copy value and unit"
+                        title={t('Copy value and unit')}
+                        aria-label={t('Copy value and unit')}
                         disabled={!result}
                         onClick={() => result && void copy(result.formatted)}
                       >
@@ -856,7 +1046,7 @@ export function App() {
                     </div>
                     <div class="actions secondary-actions">
                       <button disabled={!expression} onClick={() => void copy(expression)}>
-                        Copy expression
+                        {t('Copy expression')}
                       </button>
                     </div>
                   </Section>
@@ -866,7 +1056,7 @@ export function App() {
 
             {mode === 'parameters' && (
               <Section title="Paramood">
-                <p class="helper">Calculate an expression or assign it to a parameter</p>
+                <p class="helper">{t('Calculate an expression or assign it to a parameter')}</p>
                 <ExpressionEditor
                   value={text}
                   onChange={setText}
@@ -875,25 +1065,25 @@ export function App() {
                   parameters={model?.parameters || []}
                   batch={assignment}
                   disabled={!available || busy}
-                  label="Parameter definitions"
-                  hint="2+3  or  width=15; height=width/2"
+                  label={t('Parameter definitions')}
+                  hint={t('2+3  or  width=15; height=width/2')}
                 />
                 <div class="hint">
                   {assignment
-                    ? 'Separate definitions with semicolons'
-                    : 'Use model parameters in expressions'}{' '}
-                  <span>{assignment ? 'Enter to apply' : ''}</span>
+                    ? t('Separate definitions with semicolons')
+                    : t('Use model parameters in expressions')}{' '}
+                  <span>{assignment ? t('Enter to apply') : ''}</span>
                 </div>
                 <div class="actions parameter-actions">
                   {view === 'hybrid' && feedbackDismissed && text.trim() && (
                     <button class="reopen-result" onClick={() => setFeedbackDismissed(false)}>
-                      Show result
+                      {t('Show result')}
                     </button>
                   )}
                   <button
                     class="icon"
-                    aria-label="Calculation history"
-                    title="Calculation history"
+                    aria-label={t('Calculation history')}
+                    title={t('Calculation history')}
                     disabled={assignment}
                     onClick={() => {
                       setShowHistory(!showHistory);
@@ -924,8 +1114,11 @@ export function App() {
                       }
                       onClick={() => void apply()}
                     >
-                      Apply parameters <kbd>Enter</kbd>
+                      {t('Apply parameters')} <kbd>Enter</kbd>
                     </button>
+                  )}
+                  {view !== 'list' && (
+                    <PaletteSettingsButton onOpen={() => settingsDialog.current?.showModal()} />
                   )}
                 </div>
               </Section>
@@ -955,8 +1148,8 @@ export function App() {
                   <ExpressionEditor
                     inline
                     autoFocus
-                    label={`Expression for ${editing.name}`}
-                    hint="Expression"
+                    label={t('Expression for {name}', { name: editing.name })}
+                    hint={t('Expression')}
                     parameters={model?.parameters || []}
                     currentTarget={editing.name}
                     batch={hasAssignment(editText)}
@@ -989,27 +1182,32 @@ export function App() {
       )}
       {editError && (
         <div class="alert" role="alert">
-          {editError}
-          <button class="icon" aria-label="Dismiss edit error" onClick={() => setEditError('')}>
+          {t(editError)}
+          <button
+            class="icon"
+            aria-label={t('Dismiss edit error')}
+            onClick={() => setEditError('')}
+          >
             <X size={13} />
           </button>
         </div>
       )}
       {mode === 'cleanup' && (
         <div key="cleanup-layout" id="cleanup-section">
-          <Section title="Paramood-Cleanup">
+          <Section title={t('Paramood-Cleanup')}>
             <p class="helper">
-              Review unused parameters before deleting. Favorites, model uses and saved variants are
-              protected. Keeping a parameter also keeps its dependencies.
+              {t(
+                'Review unused parameters before deleting. Favorites, model uses and saved variants are protected. Keeping a parameter also keeps its dependencies.',
+              )}
             </p>
             <button disabled={!available || busy} onClick={() => void analyze()}>
-              Refresh preview
+              {t('Refresh preview')}
             </button>
             {cleanup && (
               <div class="cleanup">
                 <input
-                  aria-label="Search parameters"
-                  placeholder="Search parameters"
+                  aria-label={t('Search parameters')}
+                  placeholder={t('Search parameters')}
                   value={filter}
                   onInput={(e) => setFilter(e.currentTarget.value)}
                 />
@@ -1026,15 +1224,15 @@ export function App() {
                       )
                     }
                   >
-                    Select all
+                    {t('Select all')}
                   </button>
                   <button
                     disabled={busy}
                     onClick={() => setCleanup(cleanup.map((x) => ({ ...x, selected: false })))}
                   >
-                    Deselect all
+                    {t('Deselect all')}
                   </button>
-                  <span>{selected} selected</span>
+                  <span>{t('{count} selected', { count: selected })}</span>
                 </div>
                 {cleanup
                   .filter((x) => x.name.toLowerCase().includes(filter.toLowerCase()))
@@ -1045,7 +1243,7 @@ export function App() {
                         <input
                           type="checkbox"
                           checked={item.selected && !item.protected && !item.favorite}
-                          aria-label={`Delete ${item.name}`}
+                          aria-label={t('Delete {name}', { name: item.name })}
                           aria-describedby={keptBy ? `cleanup-reason-${item.name}` : undefined}
                           disabled={busy || item.protected || item.favorite || !!keptBy}
                           onChange={(e) =>
@@ -1061,20 +1259,22 @@ export function App() {
                             {typeof item.value === 'number' && item.unit ? ` ${item.unit}` : ''}
                           </small>
                           <small id={`cleanup-reason-${item.name}`}>
-                            {item.favorite ? 'Favorite · ' : ''}
-                            {keptBy ? `Required by kept parameter ${keptBy}.` : item.reason}
+                            {item.favorite ? `${t('Favorite')} · ` : ''}
+                            {keptBy
+                              ? t('Required by kept parameter {name}.', { name: keptBy })
+                              : t(item.reason)}
                           </small>
                         </span>
                       </label>
                     );
                   })}
-                {!cleanup.length && <p class="helper">No candidates found.</p>}
+                {!cleanup.length && <p class="helper">{t('No candidates found.')}</p>}
                 <button
                   class="danger"
                   disabled={!selected || !cleanupSnapshot || busy}
                   onClick={() => setConfirm(true)}
                 >
-                  Delete selected…
+                  {t('Delete selected…')}
                 </button>
               </div>
             )}
@@ -1085,12 +1285,14 @@ export function App() {
         {confirmPrefill && (
           <div class="overlay">
             <div role="dialog" aria-modal="true" aria-labelledby="replace-title" class="dialog">
-              <h2 id="replace-title">Replace your current input?</h2>
+              <h2 id="replace-title">{t('Replace your current input?')}</h2>
               <p>
-                Paramood already contains text. Replace it with the expression from Paramood-Calc?
+                {t(
+                  'Paramood already contains text. Replace it with the expression from Paramood-Calc?',
+                )}
               </p>
               <div class="actions">
-                <button onClick={() => setConfirmPrefill(null)}>Keep current input</button>
+                <button onClick={() => setConfirmPrefill(null)}>{t('Keep current input')}</button>
                 <button
                   class="primary"
                   onClick={() => {
@@ -1098,7 +1300,7 @@ export function App() {
                     setConfirmPrefill(null);
                   }}
                 >
-                  Replace input
+                  {t('Replace input')}
                 </button>
               </div>
             </div>
@@ -1110,21 +1312,43 @@ export function App() {
           <div class="overlay">
             <div role="dialog" aria-modal="true" aria-labelledby="confirm-title" class="dialog">
               <h2 id="confirm-title">
-                Delete {selected} {selected === 1 ? 'parameter' : 'parameters'}?
+                {t(selected === 1 ? 'Delete {count} parameter?' : 'Delete {count} parameters?', {
+                  count: selected,
+                })}
               </h2>
-              <p>Dependencies will be checked again before deletion.</p>
+              <p>{t('Dependencies will be checked again before deletion.')}</p>
               <div class="actions">
-                <button onClick={() => setConfirm(false)}>Cancel</button>
+                <button onClick={() => setConfirm(false)}>{t('Cancel')}</button>
                 <button class="danger" disabled={busy} onClick={() => void removeSelected()}>
-                  Delete parameters
+                  {t('Delete parameters')}
                 </button>
               </div>
             </div>
           </div>
         )}
       </Presence>
+      {mode === 'parameters' && (
+        <PaletteSettings
+          dialogRef={settingsDialog}
+          preferences={preferences}
+          onPreferencesChange={changePreferences}
+          paletteMode={paletteMode}
+          tint={tint}
+          supported={paletteTransparent !== false}
+          onPaletteModeChange={setPaletteMode}
+          onTintChange={setTint}
+        />
+      )}
+      {paletteMenu.element}
+      {mode === 'parameters' && preferences.statusBar === 'paramood' && (
+        <SelectionStatusBar key={model?.documentId} documentId={model?.documentId} />
+      )}
+      {mode === 'parameters' && preferences.statusBar === 'system' && (
+        <div class="system-status-reserve" aria-hidden="true" />
+      )}
     </main>
   );
+  return <LocaleContext.Provider value={locale}>{palette}</LocaleContext.Provider>;
 }
 const appRoot = document.getElementById('app');
 if (appRoot) render(<App />, appRoot);

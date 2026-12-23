@@ -749,7 +749,15 @@ class FusionAdapter(CleanupMixin, ReferencesMixin, ParameterGroupsMixin, Variant
             self._verify_value(parameter, op)
         return {'created': [], 'updated': [op.name for op in ops]}
 
+    def selection_status(self):
+        ui = self.app.userInterface
+        if ui.activeCommand != 'SelectCommand' or not ui.activeSelections.count:
+            return {'text': ''}
+        return {'text': ui.statusMessage}
+
     def request(self, action, payload):
+        if action == 'selection.status.get':
+            return self.selection_status()
         design = self._design()
         direct = design is not None and self._is_direct(design)
         if action == 'document.switchToParametric':

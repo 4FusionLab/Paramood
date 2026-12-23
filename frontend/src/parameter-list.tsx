@@ -1,3 +1,4 @@
+import { useTranslation } from './i18n';
 import { useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'preact/hooks';
 import { createContext, type ComponentChildren } from 'preact';
 import {
@@ -23,6 +24,7 @@ import { favoriteFeedback, useChangeMotion, valueHighlight } from './motion';
 import { useParameterDrag } from './parameter-drag';
 import { captureTreeScroll, parameterMatches, searchParameterTree } from './parameter-search';
 import { modelParameterTree } from './model-parameter-tree';
+import { readParameterSort, saveParameterSort } from './palette-preferences';
 
 export function expressionWithoutUnit(parameter: Parameter): string {
   if (parameter.valueType === 'text' || parameter.unit === 'Text') return parameter.expression;
@@ -100,6 +102,7 @@ function Branch({
   editingName?: string;
   editor?: ComponentChildren;
 }) {
+  const t = useTranslation();
   const expansionPath =
     node.modelGroup?.key ?? (section === 'favorites' ? `$favorites.${path}` : path);
   const open = Object.prototype.hasOwnProperty.call(expansion.states, expansionPath)
@@ -120,7 +123,9 @@ function Branch({
   // Favorites groups provide context while parameter actions still target one native parameter.
   const isGroup = section === 'named' && (node.isGroup ?? node.children.size > 0);
   const groupRename = isGroup && !!onRenameGroup;
-  const renameLabel = groupRename ? `Rename group ${path}` : `Rename ${parameter?.name}`;
+  const renameLabel = groupRename
+    ? t('Rename group {name}', { name: path })
+    : t('Rename {name}', { name: parameter?.name ?? '' });
   const rename = () =>
     groupRename
       ? onRenameGroup!(path.replaceAll('.', '_'), newName.trim())
@@ -169,7 +174,7 @@ function Branch({
         {node.children.size > 0 ? (
           <button
             class="icon tree-toggle"
-            aria-label={`${open ? 'Collapse' : 'Expand'} ${path}`}
+            aria-label={t(open ? 'Collapse {name}' : 'Expand {name}', { name: path })}
             aria-expanded={open}
             onClick={() => setOpen(!open)}
           >
@@ -189,9 +194,12 @@ function Branch({
             ref={favorite}
             class={`icon favorite ${parameter.favorite ? 'is-favorite' : ''}`}
             disabled={busy || typeof parameter.favorite !== 'boolean'}
-            aria-label={`${parameter.favorite ? 'Remove from' : 'Add to'} favorites ${parameter.name}`}
+            aria-label={t(
+              parameter.favorite ? 'Remove from favorites {name}' : 'Add to favorites {name}',
+              { name: parameter.name },
+            )}
             aria-pressed={!!parameter.favorite}
-            title={parameter.favorite ? 'Remove from favorites' : 'Add to favorites'}
+            title={t(parameter.favorite ? 'Remove from favorites' : 'Add to favorites')}
             onClick={() => onFavorite(parameter)}
           >
             <Star size={14} fill={parameter.favorite ? 'currentColor' : 'none'} />
@@ -221,10 +229,12 @@ function Branch({
             class={`tree-name tree-name-button ${parameter?.unused ? 'parameter-unused' : ''}`}
             title={
               parameter?.unused
-                ? `${parameter.name} — Unused parameter; click to rename`
+                ? t('{name} — Unused parameter; click to rename', { name: parameter.name })
                 : groupRename
-                  ? `${path} — Click to rename; drag to move group and nested parameters`
-                  : `${parameter!.name} — Click to rename; drag into a group`
+                  ? t('{name} — Click to rename; drag to move group and nested parameters', {
+                      name: path,
+                    })
+                  : t('{name} — Click to rename; drag into a group', { name: parameter!.name })
             }
             disabled={busy}
             draggable={false}
@@ -241,7 +251,9 @@ function Branch({
           <span
             class={`tree-name ${parameter?.unused ? 'parameter-unused' : ''}`}
             title={
-              parameter?.unused ? `${parameter.name} — Unused parameter` : parameter?.name || path
+              parameter?.unused
+                ? t('{name} — Unused parameter', { name: parameter.name })
+                : parameter?.name || path
             }
           >
             {name}
@@ -250,8 +262,8 @@ function Branch({
         {parameter?.configured && (
           <span
             class="configured-parameter"
-            aria-label={`${parameter.name}: controlled by variants`}
-            title="Controlled by variants"
+            aria-label={t('{name}: controlled by variants', { name: parameter.name })}
+            title={t('Controlled by variants')}
           >
             <Table2 size={13} />
           </span>
@@ -259,18 +271,18 @@ function Branch({
         {parameter?.linked && (
           <span
             class="binding-icons"
-            aria-label="Linked to model"
-            title={parameter.bindings?.join(', ') || 'Used by model parameters'}
+            aria-label={t('Linked to model')}
+            title={parameter.bindings?.join(', ') || t('Used by model parameters')}
           >
             {parameter.bindings?.includes('sketch') && (
-              <DraftingCompass size={13} aria-label="Used in sketch" />
+              <DraftingCompass size={13} aria-label={t('Used in sketch')} />
             )}
             {parameter.bindings?.includes('feature') && (
-              <Shapes size={13} aria-label="Used in feature" />
+              <Shapes size={13} aria-label={t('Used in feature')} />
             )}
             {(!parameter.bindings ||
               parameter.bindings.some((item) => item === 'other' || item === 'unknown')) && (
-              <Link2 size={13} aria-label="Other or unknown model link" />
+              <Link2 size={13} aria-label={t('Other or unknown model link')} />
             )}
           </span>
         )}
@@ -279,14 +291,14 @@ function Branch({
             {editingName === parameter.name ? (
               editor
             ) : parameter.driven ? (
-              <span class="tree-value" title="Driven dimension (read-only)">
+              <span class="tree-value" title={t('Driven dimension (read-only)')}>
                 ({displayValue(parameter)})
               </span>
             ) : (
               <button
                 class="tree-value"
-                title="Edit expression"
-                aria-label={`Edit value ${parameter.name}`}
+                title={t('Edit expression')}
+                aria-label={t('Edit value {name}', { name: parameter.name })}
                 onClick={() => onEdit(parameter)}
               >
                 {displayValue(parameter)}
@@ -299,16 +311,18 @@ function Branch({
               </button>
             )}
             <span class="tree-unit">
-              {parameter.unit === 'Text' ? 'Text' : parameter.unit || '—'}
+              {parameter.unit === 'Text' ? t('Text') : parameter.unit || '—'}
             </span>
             {documentId && (
               <FindReferences parameter={parameter} documentId={documentId} disabled={busy} />
             )}
-            {!parameter.driven && (
+            {parameter.driven ? (
+              <span class="parameter-delete-spacer" aria-hidden="true" />
+            ) : (
               <button
                 class="icon parameter-delete"
-                aria-label={`Delete ${parameter.name}`}
-                title="Delete parameter"
+                aria-label={t('Delete {name}', { name: parameter.name })}
+                title={t('Delete parameter')}
                 onClick={() => onDelete(parameter)}
               >
                 <X size={13} />
@@ -477,9 +491,12 @@ export function ParameterList({
     ? (searchExpansion.states['$models'] ?? searchExpansion.open)
     : modelsOpen;
   const [editSection, setEditSection] = useState<ParameterSection>('named');
-  const [sortBy, setSortBy] = useState<'name' | 'value'>('name');
-  const [descending, setDescending] = useState(false);
-  const sort: Sort = { by: sortBy, descending };
+  const t = useTranslation();
+  const [sort, setSort] = useState(readParameterSort);
+  function changeSort(next: Sort) {
+    setSort(next);
+    saveParameterSort(next);
+  }
   const userTree = useMemo(
     () => tree(parameters.filter((p) => p.kind !== 'model' || !/^d\d+$/i.test(p.name))),
     [parameters],
@@ -562,11 +579,11 @@ export function ParameterList({
       <section
         ref={moving.root}
         class="parameter-list"
-        aria-label="Parameters list"
+        aria-label={t('Parameters list')}
         onPointerDown={moving.pointerDown}
         onClickCapture={moving.click}
         onContextMenu={(event) => {
-          if (!(event.target instanceof Element)) return;
+          if ((event.shiftKey && event.button === 2) || !(event.target instanceof Element)) return;
           if (event.target.closest('input, textarea, [contenteditable="true"]')) return;
           const row = event.target.closest<HTMLElement>('[data-parameter-name]');
           const name = row?.dataset.parameterName;
@@ -582,7 +599,7 @@ export function ParameterList({
               ref={menu}
               class="parameter-context-menu"
               role="menu"
-              aria-label="Parameter actions"
+              aria-label={t('Parameter actions')}
             >
               <button
                 role="menuitem"
@@ -593,7 +610,7 @@ export function ParameterList({
                   origin.current?.focus({ preventScroll: true });
                 }}
               >
-                Copy parameter reference
+                {t('Copy parameter reference')}
                 <small>{context.name}</small>
               </button>
             </div>
@@ -606,10 +623,10 @@ export function ParameterList({
               <input
                 ref={searchInput}
                 type="search"
-                aria-label="Search parameters"
-                placeholder="Search parameters"
+                aria-label={t('Search parameters')}
+                placeholder={t('Search parameters')}
                 value={query}
-                title="Search names, components, features, paths, expressions, and comments"
+                title={t('Search names, components, features, paths, expressions, and comments')}
                 onInput={(event) => updateQuery(event.currentTarget.value)}
                 onKeyDown={(event) => {
                   if (event.key === 'Escape') {
@@ -620,8 +637,8 @@ export function ParameterList({
               />
               <button
                 class="icon"
-                aria-label="Close parameter search"
-                title="Close search"
+                aria-label={t('Close parameter search')}
+                title={t('Close search')}
                 onClick={closeSearch}
               >
                 <X size={14} />
@@ -631,8 +648,13 @@ export function ParameterList({
           {searching && (
             <p class="helper" role="status">
               {matchingParameters.size
-                ? `${matchingParameters.size} matching parameter${matchingParameters.size === 1 ? '' : 's'}`
-                : 'No matching parameters'}
+                ? t(
+                    matchingParameters.size === 1
+                      ? '{count} matching parameter'
+                      : '{count} matching parameters',
+                    { count: matchingParameters.size },
+                  )
+                : t('No matching parameters')}
             </p>
           )}
           {moving.error && (
@@ -645,9 +667,9 @@ export function ParameterList({
               {moving.preview.error ||
                 (moving.preview.name
                   ? moving.preview.name === moving.preview.source
-                    ? 'Already in this group'
+                    ? t('Already in this group')
                     : `${moving.preview.source} → ${moving.preview.name}`
-                  : 'Drop on a group or Named parameters')}
+                  : t('Drop on a group or Named parameters'))}
             </div>
           )}
           <Collapsible open={featured.length > 0} class="featured-reveal" animate={animate}>
@@ -661,7 +683,8 @@ export function ParameterList({
                     : setFeaturedOpen(!featuredOpen)
                 }
               >
-                <ChevronRight size={14} /> Favorite parameters ({featured.length})
+                <ChevronRight size={14} />{' '}
+                {t('Favorite parameters ({count})', { count: featured.length })}
               </button>
               <Collapsible open={favoritesExpanded} animate={animate}>
                 {renderNodes(tree(featured), undefined, 'favorites')}
@@ -672,13 +695,13 @@ export function ParameterList({
             class={`parameter-list-header ${moving.preview?.group === '' && !moving.preview.error ? 'parameter-drop-target' : ''}`}
             data-parameter-group=""
           >
-            <div class="minor-label">Named parameters</div>
+            <div class="minor-label">{t('Named parameters')}</div>
             <button
               ref={searchButton}
               class="icon"
-              aria-label={searchOpen ? 'Hide parameter search' : 'Show parameter search'}
+              aria-label={t(searchOpen ? 'Hide parameter search' : 'Show parameter search')}
               aria-expanded={searchOpen}
-              title="Search parameters"
+              title={t('Search parameters')}
               onClick={() => (searchOpen ? closeSearch() : setSearchOpen(true))}
             >
               <Search size={15} />
@@ -686,8 +709,8 @@ export function ParameterList({
             {onCleanup && (
               <button
                 class="icon"
-                aria-label="Clean unused parameters"
-                title="Clean unused parameters"
+                aria-label={t('Clean unused parameters')}
+                title={t('Clean unused parameters')}
                 disabled={busy || !documentId}
                 onClick={onCleanup}
               >
@@ -708,8 +731,8 @@ export function ParameterList({
             )}
             <button
               class="icon"
-              aria-label="Expand all groups"
-              title="Expand all groups"
+              aria-label={t('Expand all groups')}
+              title={t('Expand all groups')}
               onClick={() => {
                 setExpansion({ open: true, states: {} });
                 if (!searching) setModelsOpen(true);
@@ -719,8 +742,8 @@ export function ParameterList({
             </button>
             <button
               class="icon"
-              aria-label="Collapse all groups"
-              title="Collapse all groups"
+              aria-label={t('Collapse all groups')}
+              title={t('Collapse all groups')}
               onClick={() => {
                 setExpansion({ open: false, states: {} });
                 if (!searching) setModelsOpen(false);
@@ -729,24 +752,29 @@ export function ParameterList({
               <ChevronsDownUp size={15} />
             </button>
             <select
-              aria-label="Sort named parameters by"
-              value={sortBy}
-              onChange={(event) => setSortBy(event.currentTarget.value as 'name' | 'value')}
+              aria-label={t('Sort named parameters by')}
+              value={sort.by}
+              onChange={(event) =>
+                changeSort({
+                  ...sort,
+                  by: event.currentTarget.value === 'value' ? 'value' : 'name',
+                })
+              }
             >
-              <option value="name">Name</option>
-              <option value="value">Value</option>
+              <option value="name">{t('Name')}</option>
+              <option value="value">{t('Value')}</option>
             </select>
             <button
               class="icon sort-direction"
-              aria-label={descending ? 'Sort ascending' : 'Sort descending'}
-              title={descending ? 'Sort ascending' : 'Sort descending'}
-              onClick={() => setDescending(!descending)}
+              aria-label={t(sort.descending ? 'Sort ascending' : 'Sort descending')}
+              title={t(sort.descending ? 'Sort ascending' : 'Sort descending')}
+              onClick={() => changeSort({ ...sort, descending: !sort.descending })}
             >
-              {descending ? <ArrowUpAZ size={15} /> : <ArrowDownAZ size={15} />}
+              {sort.descending ? <ArrowUpAZ size={15} /> : <ArrowDownAZ size={15} />}
             </button>
           </div>
           {renderNodes(users, sort)}
-          {!users.children.size && !searching && <p class="helper">No named parameters</p>}
+          {!users.children.size && !searching && <p class="helper">{t('No named parameters')}</p>}
           {(!searching || models.children.size > 0) && (
             <div class="model-parameters">
               <button
@@ -758,11 +786,11 @@ export function ParameterList({
                     : setModelsOpen(!modelsOpen)
                 }
               >
-                <ChevronRight size={14} /> Model parameters
+                <ChevronRight size={14} /> {t('Model parameters')}
               </button>
               <Collapsible open={modelsExpanded} animate={animate}>
                 {renderNodes(models, undefined, 'model')}
-                {!models.children.size && <p class="helper">No model parameters</p>}
+                {!models.children.size && <p class="helper">{t('No model parameters')}</p>}
               </Collapsible>
             </div>
           )}

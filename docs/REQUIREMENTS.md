@@ -323,13 +323,15 @@ If it is not possible to fit into the desired region, implement the closest supp
 - Possibility of closing and reopening.
 - Compact mode.
 - Collapse of blocks.
+- Offer **System**, **Paramood**, and **None** for the main palette's status bar. **System** leaves a transparent reserve for the Fusion status bar. **Paramood** shows the current selection message and provides a button that copies a recognized value with its units or a selection count. Clear the message on deselection and leave the empty reserve transparent in translucent presets. **None** removes the reserve.
 - Saving dimensions and position, if available.
+- Create the main palette at 425 px wide. Reopening an existing palette preserves its dimensions.
 - Update when switching documents.
 - Correct state when there is no active model.
 - Support for light and dark themes.
+- In **Settings**, offer English, Russian, German, French, and Simplified Chinese, plus a **System** language choice. Offer **Light**, **Dark**, and **System** color schemes. Both settings default to **System**. They apply immediately to the main and cleanup palettes and persist locally. System language uses the first supported preferred language, with English as the fallback.
+- Place a gear button on the right below the shared input. It opens **Settings**, where **Palette background** offers five presets from opaque by default to high transparency. Apply the selection immediately and persist it locally. Keep text and essential controls readable at every preset. Scope the background and tint to the main palette.
 - No unnecessary modal windows.
-
-Approximate panel width: 340–380 px.
 
 It should remain comfortable while being small.
 

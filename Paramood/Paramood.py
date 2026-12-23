@@ -10,8 +10,10 @@ import adsk.core
 import adsk.fusion
 
 from .bridge.protocol import dispatch
+from .core.native_strings import NATIVE_LANGUAGES, native_text
 from .fusion.adapter import FusionAdapter
 from .fusion.selection import SelectionSnapshot, SelectionUnavailable
+from .fusion.system_language import system_language
 
 _app = None
 _ui = None
@@ -27,10 +29,32 @@ _pending_palette = None
 _pending_selection = None
 _pending_preview = None
 _pending_validation = None
+_applying = False
+_apply_destroyed = False
 _selection_restores = []
 _SELECTION_EVENT = 'ParamoodRestoreSelection'
+_SELECTION_STATUS_EVENT = 'ParamoodRefreshSelectionStatus'
 _ready_modes = set()
 _desired_visibility = {'parameters': True, 'cleanup': False}
+_language = 'en'
+_palette_appearance = None
+_APPLY_NAME = 'Apply Paramood Parameter'
+_SHOW_TOOLTIP = 'Open the Paramood parameter palette'
+
+
+def _initial_language():
+    preferred = system_language()
+    if preferred:
+        return preferred
+    languages = adsk.core.UserLanguages
+    language = _app.preferences.generalPreferences.userLanguage
+    return {
+        languages.RussianLanguage: 'ru',
+        languages.GermanLanguage: 'de',
+        languages.FrenchLanguage: 'fr',
+        languages.ChinesePRCLanguage: 'zh',
+        languages.ChineseTaiwanLanguage: 'zh',
+    }.get(language, 'en')
 
 
 def _listen(event, handler):
@@ -50,7 +74,82 @@ def _broadcast(action, data):
 
 
 def _respond(mode, message):
-    _send(mode, 'response', dispatch(_adapter, message))
+    response = dispatch(_adapter, message)
+    if message.get('action') == 'state.get' and response['ok']:
+        data = response['data']
+        language = system_language()
+        if language:
+            data = {**data, 'systemLanguage': language}
+        if mode == 'parameters':
+            transparent = getattr(_palettes.get(mode), 'isTransparent', False)
+            data = {**data, 'paletteTransparent': transparent}
+        elif mode == 'cleanup' and _palette_appearance:
+            data = {**data, 'paletteAppearance': _palette_appearance}
+        response['data'] = data
+    _send(mode, 'response', response)
+
+
+def _respond_appearance(mode, message):
+    global _language, _palette_appearance
+    request_id = message.get('requestId')
+    payload = message.get('payload')
+    language = payload.get('language') if isinstance(payload, dict) else None
+    color_scheme = payload.get('colorScheme') if isinstance(payload, dict) else None
+    error = None
+    if not isinstance(request_id, str) or not request_id:
+        error = 'A request ID is required.'
+    elif mode != 'parameters':
+        error = 'Change the appearance from the parameter palette.'
+    elif not isinstance(language, str) or (
+        language != 'system' and language not in NATIVE_LANGUAGES
+    ):
+        error = 'Unknown interface language.'
+    elif color_scheme not in ('system', 'light', 'dark'):
+        error = 'Unknown color scheme.'
+
+    response = {'requestId': request_id, 'documentId': _adapter.document_id}
+    if error:
+        response.update(ok=False, error={'code': 'BAD_REQUEST', 'message': error})
+    else:
+        try:
+            resolved_language = _initial_language() if language == 'system' else language
+            if resolved_language != _language:
+                for definition in _definitions:
+                    if definition.id == 'ParamoodApply':
+                        label = native_text(resolved_language, _APPLY_NAME)
+                        definition.name = label
+                        definition.tooltip = label
+                    elif definition.id == 'ParamoodShow':
+                        definition.tooltip = native_text(resolved_language, _SHOW_TOOLTIP)
+                palette = _palettes.get('cleanup')
+                if palette and palette.isValid:
+                    palette.name = native_text(resolved_language, _TITLES['cleanup'])
+                _language = resolved_language
+            appearance = {'language': language, 'colorScheme': color_scheme}
+            if appearance != _palette_appearance:
+                # Each Fusion palette has its own WebView storage profile.
+                _palette_appearance = appearance
+                if 'cleanup' in _ready_modes:
+                    _send('cleanup', 'appearance.changed', appearance)
+            response.update(ok=True, data=appearance)
+        except Exception:
+            _app.log(traceback.format_exc())
+            response.update(
+                ok=False,
+                error={'code': 'OPERATION_FAILED', 'message': 'Could not change the appearance.'},
+            )
+    _send(mode, 'response', response)
+
+
+def _selection_status_visible():
+    palette = _palettes.get('parameters')
+    return 'parameters' in _ready_modes and palette and palette.isValid and palette.isVisible
+
+
+def _queue_selection_status():
+    if _selection_status_visible():
+        # Read Fusion's status after it finishes processing the selection change.
+        _app.fireCustomEvent(_SELECTION_STATUS_EVENT)
 
 
 class _MutationValidator:
@@ -81,11 +180,23 @@ class HtmlHandler(adsk.core.HTMLEventHandler):
             if not isinstance(message, dict):
                 return
             action = message.get('action')
-            if action in ('cleanup.open', 'parameters.open', 'parameters.prefill.ack'):
+            if action == 'appearance.set':
+                _respond_appearance(self.mode, message)
+            elif action in (
+                'cleanup.open',
+                'cleanup.close',
+                'parameters.open',
+                'parameters.prefill.ack',
+            ):
                 request_id = message.get('requestId')
                 if not isinstance(request_id, str) or not request_id:
                     raise ValueError('Missing request ID')
-                if not _adapter.document_id or message.get('documentId') != _adapter.document_id:
+                document_id = _adapter.document_id
+                requested_document = message.get('documentId')
+                closing_without_document = action == 'cleanup.close' and requested_document is None
+                if not closing_without_document and (
+                    not document_id or requested_document != document_id
+                ):
                     _send(
                         self.mode,
                         'response',
@@ -96,11 +207,16 @@ class HtmlHandler(adsk.core.HTMLEventHandler):
                                 'code': 'STALE_DOCUMENT',
                                 'message': 'The active document changed.',
                             },
-                            'documentId': _adapter.document_id,
+                            'documentId': document_id,
                         },
                     )
                 else:
-                    if action == 'cleanup.open':
+                    if action == 'cleanup.close':
+                        if self.mode != 'cleanup':
+                            raise ValueError('Only the cleanup palette can close itself.')
+                        _desired_visibility['cleanup'] = False
+                        _palettes['cleanup'].isVisible = False
+                    elif action == 'cleanup.open':
                         _show_palette('cleanup')
                     elif action == 'parameters.prefill.ack':
                         ack = message.get('payload', {}).get('prefillId')
@@ -284,7 +400,7 @@ class HtmlHandler(adsk.core.HTMLEventHandler):
                 started = False
                 if _app:
                     _app.log(traceback.format_exc())
-            if not started:
+            if not started and _pending is message:
                 _pending = None
                 _pending_palette = None
                 _pending_selection = None
@@ -308,18 +424,25 @@ class HtmlHandler(adsk.core.HTMLEventHandler):
 
 
 class ApplyExecute(adsk.core.CommandEventHandler):
+    def __init__(self):
+        super().__init__()
+        self.message = _pending
+
     def notify(self, args):
-        global _result, _pending
-        _result = None
+        global _result, _applying
+        message = self.message
+        if message is None or message is not _pending or _applying or _result is not None:
+            return
+        _applying = True
         _adapter.in_command = True
         try:
             if _pending_validation is not None:
-                validation = dispatch(_MutationValidator(_adapter), _pending)
+                validation = dispatch(_MutationValidator(_adapter), message)
                 if not validation['ok']:
                     _result = validation
                 elif validation['data'] != _pending_validation:
                     _result = {
-                        'requestId': _pending['requestId'],
+                        'requestId': message['requestId'],
                         'ok': False,
                         'error': {
                             'code': 'CONFLICT',
@@ -329,22 +452,22 @@ class ApplyExecute(adsk.core.CommandEventHandler):
                     }
                 if _result is not None:
                     args.executeFailed = True
-                    args.executeFailedMessage = _result['error']['message']
+                    args.executeFailedMessage = native_text(_language, _result['error']['message'])
                     return
             if _pending_preview is not None:
                 preview = dispatch(
                     _adapter,
                     {
-                        **_pending,
+                        **message,
                         'action': 'parameters.preview',
-                        'payload': {'text': _pending['payload']['text']},
+                        'payload': {'text': message['payload']['text']},
                     },
                 )
                 if not preview['ok']:
                     _result = preview
                 elif _preview_items(preview['data']) != _preview_items(_pending_preview):
                     _result = {
-                        'requestId': _pending['requestId'],
+                        'requestId': message['requestId'],
                         'ok': False,
                         'error': {
                             'code': 'STALE_PREVIEW',
@@ -353,61 +476,78 @@ class ApplyExecute(adsk.core.CommandEventHandler):
                         'documentId': _adapter.document_id,
                     }
                 else:
-                    _pending = {
-                        **_pending,
+                    message = {
+                        **message,
                         'payload': {
-                            **_pending['payload'],
+                            **message['payload'],
                             'snapshotToken': preview['data']['snapshotToken'],
                         },
                     }
                 if _result is not None:
                     args.executeFailed = True
-                    args.executeFailedMessage = _result['error']['message']
+                    args.executeFailedMessage = native_text(_language, _result['error']['message'])
                     return
-            _result = dispatch(_adapter, _pending)
+            _result = dispatch(_adapter, message)
             if not _result['ok']:
                 args.executeFailed = True
-                args.executeFailedMessage = _result['error']['message']
+                args.executeFailedMessage = native_text(_language, _result['error']['message'])
         except Exception:
             args.executeFailed = True
-            args.executeFailedMessage = (
-                'Unexpected error during parameter creation. The transaction was aborted.'
-            )
+            error = 'Unexpected error during parameter creation. The transaction was aborted.'
+            args.executeFailedMessage = native_text(_language, error)
             _result = {
-                'requestId': _pending.get('requestId') if _pending else None,
+                'requestId': message.get('requestId'),
                 'ok': False,
-                'error': {'code': 'OPERATION_FAILED', 'message': args.executeFailedMessage},
-                'documentId': _pending.get('documentId') if _pending else None,
+                'error': {'code': 'OPERATION_FAILED', 'message': error},
+                'documentId': message.get('documentId'),
             }
             _app.log(traceback.format_exc())
         finally:
             _adapter.in_command = False
+            _applying = False
+            if _apply_destroyed:
+                _finish_apply()
 
 
 class ApplyDestroy(adsk.core.CommandEventHandler):
+    def __init__(self):
+        super().__init__()
+        self.message = _pending
+
     def notify(self, args):
-        global _pending, _result, _pending_palette, _pending_selection, _pending_preview
-        global _pending_validation
-        if _pending is not None:
-            result = _result or {
-                'requestId': _pending.get('requestId'),
-                'ok': False,
-                'error': {'code': 'CANCELLED', 'message': 'The operation was cancelled.'},
-                'documentId': _adapter.document_id,
-            }
-            mode = _pending_palette
-            _pending = None
-            _result = None
-            _pending_palette = None
-            _pending_preview = None
-            _pending_validation = None
-            if _pending_selection is not None:
-                _selection_restores.append(_pending_selection)
-                _pending_selection = None
-                if _app:
-                    _app.fireCustomEvent(_SELECTION_EVENT)
-            _send(mode, 'response', result)
-            _broadcast('state.changed', {})
+        global _apply_destroyed
+        if self.message is None or self.message is not _pending:
+            return
+        if _applying:
+            # A change of modeling mode can destroy the command during execute.
+            _apply_destroyed = True
+        else:
+            _finish_apply()
+
+
+def _finish_apply():
+    global _pending, _result, _pending_palette, _pending_selection, _pending_preview
+    global _pending_validation, _apply_destroyed
+    result = _result or {
+        'requestId': _pending.get('requestId'),
+        'ok': False,
+        'error': {'code': 'CANCELLED', 'message': 'The operation was cancelled.'},
+        'documentId': _adapter.document_id,
+    }
+    mode = _pending_palette
+    _pending = None
+    _result = None
+    _pending_palette = None
+    _pending_preview = None
+    _pending_validation = None
+    _apply_destroyed = False
+    if _pending_selection is not None:
+        _selection_restores.append(_pending_selection)
+        _pending_selection = None
+        if _app:
+            _app.fireCustomEvent(_SELECTION_EVENT)
+    _send(mode, 'response', result)
+    _broadcast('state.changed', {})
 
 
 class RestoreSelection(adsk.core.CustomEventHandler):
@@ -416,6 +556,18 @@ class RestoreSelection(adsk.core.CustomEventHandler):
         _selection_restores.clear()
         for snapshot in snapshots:
             snapshot.restore()
+
+
+class PublishSelectionStatus(adsk.core.CustomEventHandler):
+    def notify(self, args):
+        try:
+            if not _selection_status_visible():
+                return
+            document_id = _adapter.document_id
+            status = _adapter.selection_status() if document_id else {'text': ''}
+            _send('parameters', 'selection.status', {**status, 'documentId': document_id})
+        except Exception:
+            _app.log(traceback.format_exc())
 
 
 def _preview_items(preview):
@@ -447,24 +599,35 @@ class PaletteClosed(adsk.core.UserInterfaceGeneralEventHandler):
 
 def _show_palette(mode):
     _desired_visibility[mode] = True
-    palette = _ui.palettes.itemById(_PALETTE_IDS[mode])
+    palettes = _ui.palettes
+    palette = palettes.itemById(_PALETTE_IDS[mode])
     if not palette:
         embedded = os.path.join(os.path.dirname(__file__), 'frontend', 'dist', 'index.html')
         sibling = os.path.join(os.path.dirname(__file__), '..', 'frontend', 'dist', 'index.html')
         html = os.path.abspath(embedded if os.path.isfile(embedded) else sibling)
         if not os.path.isfile(html):
             raise RuntimeError('Build frontend before starting Paramood.')
-        palette = _ui.palettes.add(
+        palette_args = (
             _PALETTE_IDS[mode],
-            _TITLES[mode],
+            native_text(_language, _TITLES[mode]),
             Path(html).as_uri() + '#' + mode,
             False,
-            mode == 'cleanup',
-            True,
-            359 if mode == 'cleanup' else 360,
-            449 if mode == 'cleanup' else 260,
+            False,
             True,
         )
+        width, height = (359, 449) if mode == 'cleanup' else (425, 260)
+        if mode == 'parameters':
+            add_transparent = getattr(palettes, 'addTransparent', None)
+            if add_transparent:
+                # Keep the web content's alpha when the user undocks the palette.
+                viewport = getattr(_app, 'activeViewport', None)
+                # The transparent palette retains its initial height when docked.
+                viewport_height = viewport.height if viewport else 0
+                palette = add_transparent(
+                    *palette_args, False, width, viewport_height if viewport_height > 0 else height
+                )
+        if not palette:
+            palette = palettes.add(*palette_args, width, height, True)
         if not palette:
             raise RuntimeError('Fusion could not create palette ' + mode)
         _palettes[mode] = palette
@@ -488,6 +651,8 @@ def _show_palette(mode):
     if mode == 'cleanup' and palette.width == 359 and palette.height == 449:
         # Fusion's hidden WebView may stay at its initial tiny size until resized.
         palette.setSize(360, 450)
+    if mode == 'parameters':
+        _queue_selection_status()
     return palette
 
 
@@ -549,11 +714,14 @@ class ExternalCommandEnded(adsk.core.ApplicationCommandEventHandler):
     def notify(self, args):
         if args.commandId not in ('SelectCommand', 'ParamoodApply'):
             _broadcast('state.changed', {})
+            # A command can leave the selection intact without firing a selection event.
+            _queue_selection_status()
 
 
 class TimelineSelectionChanged(adsk.core.ActiveSelectionEventHandler):
     def notify(self, args):
         try:
+            _queue_selection_status()
             if _adapter and 'parameters' in _ready_modes and _ui.activeCommand == 'SelectCommand':
                 _send('parameters', 'variants.selection', _adapter._variant_timeline_selection())
         except Exception:
@@ -561,26 +729,36 @@ class TimelineSelectionChanged(adsk.core.ActiveSelectionEventHandler):
                 _app.log(traceback.format_exc())
 
 
-def _definition(identifier, name, handler, resources=''):
+def _definition(identifier, name, handler, resources='', tooltip=None):
     existing = _ui.commandDefinitions.itemById(identifier)
     if existing:
         existing.deleteMe()
-    definition = _ui.commandDefinitions.addButtonDefinition(identifier, name, name, resources)
+    definition = _ui.commandDefinitions.addButtonDefinition(
+        identifier, name, tooltip or name, resources
+    )
     _definitions.append(definition)
     _listen(definition.commandCreated, handler)
     return definition
 
 
 def run(context):
-    global _app, _ui, _adapter
+    global _app, _ui, _adapter, _language
     try:
         _app = adsk.core.Application.get()
         _ui = _app.userInterface
         _adapter = FusionAdapter(_app)
+        _language = _initial_language()
         _listen(_app.registerCustomEvent(_SELECTION_EVENT), RestoreSelection())
-        _definition('ParamoodApply', 'Apply Paramood Parameter', ApplyCreated())
+        _listen(_app.registerCustomEvent(_SELECTION_STATUS_EVENT), PublishSelectionStatus())
+        _definition('ParamoodApply', native_text(_language, _APPLY_NAME), ApplyCreated())
         resources = str(Path(__file__).resolve().parent / 'resources' / 'command')
-        show = _definition('ParamoodShow', 'Paramood', ShowCreated('parameters'), resources)
+        show = _definition(
+            'ParamoodShow',
+            'Paramood',
+            ShowCreated('parameters'),
+            resources,
+            tooltip=native_text(_language, _SHOW_TOOLTIP),
+        )
         panel = _ui.allToolbarPanels.itemById('SolidScriptsAddinsPanel')
         if panel:
             control = panel.controls.itemById('ParamoodShow')
@@ -610,12 +788,16 @@ def run(context):
 
 def stop(context):
     global \
+        _applying, \
+        _apply_destroyed, \
         _pending, \
         _result, \
         _pending_palette, \
         _pending_prefill, \
         _pending_selection, \
-        _pending_preview
+        _pending_preview, \
+        _pending_validation, \
+        _palette_appearance
     for event, handler in reversed(_handlers):
         try:
             event.remove(handler)
@@ -624,6 +806,7 @@ def stop(context):
     _handlers.clear()
     if _app:
         _app.unregisterCustomEvent(_SELECTION_EVENT)
+        _app.unregisterCustomEvent(_SELECTION_STATUS_EVENT)
     _selection_restores.clear()
     _pending_selection = None
     _pending_preview = None
@@ -644,7 +827,11 @@ def stop(context):
             palette.deleteMe()
     _palettes.clear()
     _ready_modes.clear()
+    _applying = False
+    _apply_destroyed = False
+    _pending_validation = None
     _pending = None
     _pending_palette = None
     _pending_prefill = None
     _result = None
+    _palette_appearance = None
