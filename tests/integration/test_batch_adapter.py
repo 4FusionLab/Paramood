@@ -243,6 +243,57 @@ def test_direct_batch_reports_confirmed_changes_after_later_failure(adapter_modu
     assert 'width' in params.entries and 'height' not in params.entries
 
 
+@pytest.mark.parametrize(
+    ('text', 'unit', 'original', 'stored', 'value'),
+    [
+        ('gap=.2 mm', 'mm', '0.3 mm', '0.2 mm', 0.02),
+        ('gap=.2 n', '', '0.3', '0.2', 0.2),
+        ('gap=-.2 mm', 'mm', '0.3 mm', '-0.2 mm', -0.02),
+        ('gap=1 mm + .2 mm', 'mm', '0.3 mm', '1 mm + 0.2 mm', 0.12),
+    ],
+)
+def test_inline_decimal_update_matches_fusion_readback(
+    adapter_module, text, unit, original, stored, value
+):
+    adapter, params = make_adapter(adapter_module)
+    adapter.in_command = False
+    adapter.in_direct_apply = True
+    adapter_module.adsk.fusion.ParameterValueTypes = SimpleNamespace(NumericParameterValueType=0)
+
+    class Gap:
+        name = 'gap'
+        valueType = 0
+        dependencyParameters = ()
+        dependentParameters = ()
+
+        def __init__(self):
+            self.unit = unit
+            self.value = 0.03 if unit else 0.3
+            self._expression = original
+
+        @property
+        def expression(self):
+            return self._expression
+
+        @expression.setter
+        def expression(self, _expression):
+            # Fusion writes a leading zero when it stores a decimal literal.
+            self._expression = stored
+            self.value = value
+
+    gap = params.entries['gap'] = Gap()
+    preview = adapter.request('parameters.preview', {'text': text})
+    result = adapter.request(
+        'parameters.apply', {'text': text, 'snapshotToken': preview['snapshotToken']}
+    )
+
+    assert result == {'created': [], 'updated': ['gap']}
+    assert params.entries['gap'] is gap
+    assert gap.expression == stored
+    assert gap.unit == unit
+    assert gap.value == pytest.approx(value)
+
+
 def test_direct_mixed_batch_updates_then_creates(adapter_module):
     adapter, params = make_adapter(adapter_module)
 
