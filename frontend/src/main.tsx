@@ -949,6 +949,76 @@ export function App() {
       {mode === 'parameters' && (
         <div key="parameters-layout" class={`palette-layout view-${view}`}>
           <div class="editor-pane">
+            {mode === 'parameters' && (
+              <Section title="Paramood">
+                <p class="helper">{t('Calculate an expression or assign it to a parameter')}</p>
+                <ExpressionEditor
+                  value={text}
+                  onChange={setText}
+                  onFocus={() => void refreshOnFocus()}
+                  onSubmit={assignment ? () => void apply() : undefined}
+                  parameters={model?.parameters || []}
+                  batch={assignment}
+                  disabled={!available || busy}
+                  label={t('Parameter definitions')}
+                  hint={t('2+3  or  width=15; height=width/2')}
+                />
+                <div class="hint">
+                  {assignment
+                    ? t('Separate definitions with semicolons')
+                    : t('Use model parameters in expressions')}{' '}
+                  <span>{assignment ? t('Enter to apply') : ''}</span>
+                </div>
+                <div class="actions parameter-actions">
+                  {view === 'hybrid' && feedbackDismissed && text.trim() && (
+                    <button class="reopen-result" onClick={() => setFeedbackDismissed(false)}>
+                      {t('Show result')}
+                    </button>
+                  )}
+                  <button
+                    class="icon"
+                    aria-label={t('Calculation history')}
+                    title={t('Calculation history')}
+                    disabled={assignment}
+                    onClick={() => {
+                      setShowHistory(!showHistory);
+                      setFeedbackDismissed(false);
+                    }}
+                  >
+                    <History size={15} />
+                  </button>
+                  {assignment && (
+                    <button
+                      class="primary"
+                      disabled={
+                        !available ||
+                        busy ||
+                        !previewReady ||
+                        !canApplyPreview(
+                          preview
+                            ? {
+                                valid: preview.valid,
+                                text: previewText,
+                                documentId: previewDoc,
+                                snapshotToken: preview.snapshotToken,
+                              }
+                            : null,
+                          text,
+                          model?.documentId ?? null,
+                        )
+                      }
+                      onClick={() => void apply()}
+                    >
+                      {t('Apply parameters')} <kbd>Enter</kbd>
+                    </button>
+                  )}
+                  {view !== 'list' && (
+                    <PaletteSettingsButton onOpen={() => settingsDialog.current?.showModal()} />
+                  )}
+                </div>
+              </Section>
+            )}
+
             {(!feedbackDismissed || view !== 'hybrid') && (showHistory || !!text.trim()) && (
               <div
                 class="feedback-sheet"
@@ -1066,76 +1136,6 @@ export function App() {
                   </Section>
                 )}
               </div>
-            )}
-
-            {mode === 'parameters' && (
-              <Section title="Paramood">
-                <p class="helper">{t('Calculate an expression or assign it to a parameter')}</p>
-                <ExpressionEditor
-                  value={text}
-                  onChange={setText}
-                  onFocus={() => void refreshOnFocus()}
-                  onSubmit={assignment ? () => void apply() : undefined}
-                  parameters={model?.parameters || []}
-                  batch={assignment}
-                  disabled={!available || busy}
-                  label={t('Parameter definitions')}
-                  hint={t('2+3  or  width=15; height=width/2')}
-                />
-                <div class="hint">
-                  {assignment
-                    ? t('Separate definitions with semicolons')
-                    : t('Use model parameters in expressions')}{' '}
-                  <span>{assignment ? t('Enter to apply') : ''}</span>
-                </div>
-                <div class="actions parameter-actions">
-                  {view === 'hybrid' && feedbackDismissed && text.trim() && (
-                    <button class="reopen-result" onClick={() => setFeedbackDismissed(false)}>
-                      {t('Show result')}
-                    </button>
-                  )}
-                  <button
-                    class="icon"
-                    aria-label={t('Calculation history')}
-                    title={t('Calculation history')}
-                    disabled={assignment}
-                    onClick={() => {
-                      setShowHistory(!showHistory);
-                      setFeedbackDismissed(false);
-                    }}
-                  >
-                    <History size={15} />
-                  </button>
-                  {assignment && (
-                    <button
-                      class="primary"
-                      disabled={
-                        !available ||
-                        busy ||
-                        !previewReady ||
-                        !canApplyPreview(
-                          preview
-                            ? {
-                                valid: preview.valid,
-                                text: previewText,
-                                documentId: previewDoc,
-                                snapshotToken: preview.snapshotToken,
-                              }
-                            : null,
-                          text,
-                          model?.documentId ?? null,
-                        )
-                      }
-                      onClick={() => void apply()}
-                    >
-                      {t('Apply parameters')} <kbd>Enter</kbd>
-                    </button>
-                  )}
-                  {view !== 'list' && (
-                    <PaletteSettingsButton onOpen={() => settingsDialog.current?.showModal()} />
-                  )}
-                </div>
-              </Section>
             )}
           </div>
           <div class="list-pane">
