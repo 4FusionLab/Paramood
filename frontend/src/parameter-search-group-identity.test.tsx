@@ -168,6 +168,34 @@ it('sends group rename with hidden own value and hidden siblings from an ancesto
   expectGroup(calls, 'box', 'case', parameters.slice(0, 3));
 });
 
+it('edits only the last segment of a deeply nested group and submits its full parent path', async () => {
+  const member = { ...parameters[0], name: 'hand_thread_inner_width', entityToken: 'width' };
+  const calls = await mount([member]);
+  act(() => button('Expand all groups').click());
+  const label = 'Rename group hand.thread.inner';
+  act(() => button(label).click());
+  const input = host.querySelector<HTMLInputElement>('input.tree-name')!;
+  expect(input.value).toBe('inner');
+
+  await act(async () => {
+    input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+  });
+  expect(host.querySelector('input.tree-name')).toBeNull();
+  expect(mutations(calls)).toHaveLength(0);
+
+  await rename(label, 'another_parent');
+  expect(mutations(calls)).toHaveLength(0);
+  const invalid = host.querySelector<HTMLInputElement>('input.tree-name')!;
+  expect(invalid.validity.customError).toBe(true);
+  act(() => {
+    invalid.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+  });
+  expect(host.querySelector('input.tree-name')).toBeNull();
+
+  await rename(label, ' coil ');
+  expectGroup(calls, 'hand_thread_inner', 'hand_thread_coil', [member]);
+});
+
 it.each(['needle', 'box * 2'])('drags the full group when filtered by %s', async (query) => {
   const calls = await mount();
   search(query);

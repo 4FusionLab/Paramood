@@ -126,10 +126,23 @@ function Branch({
   const renameLabel = groupRename
     ? t('Rename group {name}', { name: path })
     : t('Rename {name}', { name: parameter?.name ?? '' });
-  const rename = () =>
-    groupRename
-      ? onRenameGroup!(path.replaceAll('.', '_'), newName.trim())
-      : onRename!(parameter!, newName.trim());
+  async function rename(input: HTMLInputElement) {
+    const next = newName.trim();
+    if (!groupRename) return onRename!(parameter!, next);
+    if (next === name) return true;
+
+    const separator = path.lastIndexOf('.');
+    const segment =
+      separator === -1 ? /^[A-Za-zА-Яа-яЁё][A-Za-zА-Яа-яЁё0-9]*$/ : /^[A-Za-zА-Яа-яЁё0-9]+$/;
+    if (!segment.test(next)) {
+      input.setCustomValidity(t('Enter a valid group name.'));
+      input.reportValidity();
+      return false;
+    }
+
+    const parent = path.slice(0, separator + 1).replaceAll('.', '_');
+    return onRenameGroup!(path.replaceAll('.', '_'), parent + next);
+  }
   const changed = useChangeMotion(
     JSON.stringify([parameter?.value, parameter?.expression, parameter?.unit]),
     valueHighlight,
@@ -213,12 +226,15 @@ function Branch({
             disabled={busy}
             value={newName}
             onBlur={() => setRenaming(false)}
-            onInput={(event) => setNewName(event.currentTarget.value)}
+            onInput={(event) => {
+              event.currentTarget.setCustomValidity('');
+              setNewName(event.currentTarget.value);
+            }}
             onKeyDown={(event) => {
               if (event.key === 'Escape') setRenaming(false);
               if (event.key === 'Enter') {
                 event.preventDefault();
-                void rename().then((ok) => {
+                void rename(event.currentTarget).then((ok) => {
                   if (ok) setRenaming(false);
                 });
               }
@@ -241,7 +257,7 @@ function Branch({
             onDragStart={(event) => event.preventDefault()}
             aria-label={renameLabel}
             onClick={() => {
-              setNewName(groupRename ? path.replaceAll('.', '_') : parameter!.name);
+              setNewName(groupRename ? name : parameter!.name);
               setRenaming(true);
             }}
           >
