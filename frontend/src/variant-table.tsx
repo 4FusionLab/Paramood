@@ -1,4 +1,5 @@
 import { useTranslation } from './i18n';
+import { useRowContextMenu } from './row-context-menu';
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'preact/hooks';
 import { Fragment } from 'preact';
 import { GripVertical, Plus, X, Copy, Trash2 } from 'lucide-preact';
@@ -54,6 +55,7 @@ function unusedName(rows: TableRow[], base: string) {
 
 export function VariantTable({ model, create, disabled, error, onSave, onClose }: Props) {
   const t = useTranslation();
+  const rowMenu = useRowContextMenu<string>(t('Variant actions'));
   const [draft, setDraft] = useState<TableDraft>(() => {
     const result = tableDraft(model);
     if (create)
@@ -199,9 +201,17 @@ export function VariantTable({ model, create, disabled, error, onSave, onClose }
       setRenaming(added.key);
     });
   }
-  function duplicateVariant(source: TableRow) {
+  function renameVariant(key: string) {
     afterCell((current) => {
-      const row = current.rows.find((r) => r.key === source.key);
+      const row = current.rows.find((r) => r.key === key);
+      if (!row) return;
+      originalName.current = row.name;
+      setRenaming(key);
+    });
+  }
+  function duplicateVariant(key: string) {
+    afterCell((current) => {
+      const row = current.rows.find((r) => r.key === key);
       if (!row) return;
       const added = {
         ...row,
@@ -355,6 +365,7 @@ export function VariantTable({ model, create, disabled, error, onSave, onClose }
   }
   function reorder(axis: Axis, from: number, to: number) {
     if (unavailable || from === to) return;
+    const current = draftRef.current;
     if (motionAllowed(dialog.current)) {
       const selector =
         axis === 'rows'
@@ -367,8 +378,8 @@ export function VariantTable({ model, create, disabled, error, onSave, onClose }
         ]),
       );
     }
-    if (axis === 'rows') change({ ...draft, rows: moveItem(draft.rows, from, to) });
-    else change({ ...draft, columns: moveItem(draft.columns, from, to) });
+    if (axis === 'rows') change({ ...current, rows: moveItem(current.rows, from, to) });
+    else change({ ...current, columns: moveItem(current.columns, from, to) });
     setAnnouncement(
       t(
         axis === 'rows'
@@ -377,6 +388,13 @@ export function VariantTable({ model, create, disabled, error, onSave, onClose }
         { number: to + 1 },
       ),
     );
+  }
+  function moveVariant(key: string, direction: -1 | 1) {
+    afterCell((current) => {
+      const index = current.rows.findIndex((row) => row.key === key);
+      const next = index + direction;
+      if (index >= 0 && next >= 0 && next < current.rows.length) reorder('rows', index, next);
+    });
   }
   useLayoutEffect(() => {
     const current = new Set(draft.rows.map((row) => row.id ?? row.key));
@@ -621,6 +639,13 @@ export function VariantTable({ model, create, disabled, error, onSave, onClose }
       </td>
     );
   }
+  function confirmDelete(key: string) {
+    afterCell((current) => {
+      if (!current.rows.some((row) => row.key === key)) return;
+      setDeleteKey(key);
+      stopPicking();
+    });
+  }
   function variantHeader(r: TableRow, index: number) {
     return (
       <div class="variant-row-heading">
@@ -671,12 +696,7 @@ export function VariantTable({ model, create, disabled, error, onSave, onClose }
             disabled={unavailable}
             aria-label={t('Rename {name}', { name: r.name })}
             onMouseDown={(event) => event.preventDefault()}
-            onClick={() =>
-              afterCell(() => {
-                originalName.current = r.name;
-                setRenaming(r.key);
-              })
-            }
+            onClick={() => renameVariant(r.key)}
           >
             {r.name || t('Unnamed variant')}
           </button>
@@ -692,7 +712,7 @@ export function VariantTable({ model, create, disabled, error, onSave, onClose }
             aria-label={t('Duplicate {name}', { name: r.name })}
             onMouseDown={(event) => event.preventDefault()}
             disabled={unavailable}
-            onClick={() => duplicateVariant(r)}
+            onClick={() => duplicateVariant(r.key)}
           >
             <Copy size={12} />
           </button>
@@ -702,12 +722,7 @@ export function VariantTable({ model, create, disabled, error, onSave, onClose }
             aria-label={t('Delete {name}', { name: r.name })}
             onMouseDown={(event) => event.preventDefault()}
             disabled={unavailable}
-            onClick={() =>
-              afterCell(() => {
-                setDeleteKey(r.key);
-                stopPicking();
-              })
-            }
+            onClick={() => confirmDelete(r.key)}
           >
             <Trash2 size={12} />
           </button>
@@ -792,6 +807,19 @@ export function VariantTable({ model, create, disabled, error, onSave, onClose }
     }));
   const missing = draft.columns.filter((c) => c.missing);
 
+  function variantMenuItem(label: string, action: () => void) {
+    return (
+      <button
+        type="button"
+        role="menuitem"
+        disabled={unavailable}
+        onClick={() => rowMenu.select(action)}
+      >
+        {label}
+      </button>
+    );
+  }
+
   return (
     <div class="variant-backdrop">
       <div
@@ -824,6 +852,20 @@ export function VariantTable({ model, create, disabled, error, onSave, onClose }
           }
         }}
       >
+        {rowMenu.render((key) => {
+          const index = draft.rows.findIndex((row) => row.key === key);
+          if (index < 0) return null;
+          return (
+            <>
+              {variantMenuItem(t('Rename'), () => renameVariant(key))}
+              {variantMenuItem(t('Duplicate variant'), () => duplicateVariant(key))}
+              {index > 0 && variantMenuItem(t('Move up'), () => moveVariant(key, -1))}
+              {index < draft.rows.length - 1 &&
+                variantMenuItem(t('Move down'), () => moveVariant(key, 1))}
+              {variantMenuItem(t('Delete'), () => confirmDelete(key))}
+            </>
+          );
+        })}
         <div class="variant-dialog-header">
           <h2 id="variant-table-title">{t('Configure variants')}</h2>
           <button
@@ -994,7 +1036,13 @@ export function VariantTable({ model, create, disabled, error, onSave, onClose }
             <tbody>
               {draft.rows.map((r, index) => (
                 <Fragment key={r.key}>
-                  <tr data-variant-id={r.id ?? r.key} {...dropProps('rows', index)}>
+                  <tr
+                    data-variant-id={r.id ?? r.key}
+                    {...dropProps('rows', index)}
+                    onContextMenu={(event) => {
+                      if (!unavailable) rowMenu.open(event, event.currentTarget, r.key);
+                    }}
+                  >
                     <th scope="row">{variantHeader(r, index)}</th>
                     {draft.columns.map((column, index) => cell(r, column, index))}
                   </tr>

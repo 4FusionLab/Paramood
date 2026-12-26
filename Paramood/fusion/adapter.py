@@ -136,6 +136,7 @@ class FusionAdapter(CleanupMixin, ReferencesMixin, ParameterGroupsMixin, Variant
             'parameters.rename',
             'parameters.favorite',
             'parameters.delete',
+            'parameters.deleteNested',
             'parameters.renameGroup',
             'variants.table.save',
             'variants.apply',
@@ -846,6 +847,8 @@ class FusionAdapter(CleanupMixin, ReferencesMixin, ParameterGroupsMixin, Variant
             return {'favorite': favorite}
         if action == 'parameters.renameGroup':
             return self._rename_parameter_group(payload)
+        if action == 'parameters.deleteNested':
+            return self._delete_nested_parameters(payload)
         if action == 'parameters.rename':
             self._require_mutation_context()
             name, token, new_name = (

@@ -194,7 +194,19 @@
     "{name} — Unused parameter": "{name} — ungenutzter Parameter",
     "{name} — Unused parameter; click to rename": "{name} — ungenutzter Parameter. Zum Umbenennen klicken",
     "{name}: controlled by variants": "{name}: durch Varianten gesteuert",
-    "{variant} / {feature} enabled": "{variant} / {feature} aktivieren"
+    "{variant} / {feature} enabled": "{variant} / {feature} aktivieren",
+    "Delete": "Löschen",
+    "Delete nested": "Untergeordnete löschen",
+    "Delete all parameters nested under “{group}”?": "Alle unter „{group}“ verschachtelten Parameter löschen?",
+    "Nested parameters deleted.": "Verschachtelte Parameter gelöscht.",
+    "Variant actions": "Variantenaktionen",
+    "Only user parameters can be deleted as a group.": "Nur Benutzerparameter können als Gruppe gelöscht werden.",
+    "Cannot verify group dependencies.": "Gruppenabhängigkeiten konnten nicht geprüft werden.",
+    "Expand": "Ausklappen",
+    "Collapse": "Einklappen",
+    "Rename": "Umbenennen",
+    "Move up": "Nach oben",
+    "Move down": "Nach unten"
   },
   "fr": {
     "A group or parameter named {name} already exists.": "Un groupe ou un paramètre nommé {name} existe déjà.",
@@ -391,7 +403,19 @@
     "{name} — Unused parameter": "{name} — paramètre inutilisé",
     "{name} — Unused parameter; click to rename": "{name} — paramètre inutilisé. Cliquez pour renommer",
     "{name}: controlled by variants": "{name} : piloté par les variantes",
-    "{variant} / {feature} enabled": "{variant} / activer {feature}"
+    "{variant} / {feature} enabled": "{variant} / activer {feature}",
+    "Delete": "Supprimer",
+    "Delete nested": "Supprimer les paramètres imbriqués",
+    "Delete all parameters nested under “{group}”?": "Supprimer tous les paramètres imbriqués sous « {group} » ?",
+    "Nested parameters deleted.": "Paramètres imbriqués supprimés.",
+    "Variant actions": "Actions sur la variante",
+    "Only user parameters can be deleted as a group.": "Seuls les paramètres utilisateur peuvent être supprimés en groupe.",
+    "Cannot verify group dependencies.": "Impossible de vérifier les dépendances du groupe.",
+    "Expand": "Développer",
+    "Collapse": "Réduire",
+    "Rename": "Renommer",
+    "Move up": "Monter",
+    "Move down": "Descendre"
   },
   "ru": {
     "A group or parameter named {name} already exists.": "Группа или параметр с именем {name} уже существует.",
@@ -588,7 +612,19 @@
     "{name} — Unused parameter": "{name} — неиспользуемый параметр",
     "{name} — Unused parameter; click to rename": "{name} — неиспользуемый параметр. Нажмите, чтобы переименовать",
     "{name}: controlled by variants": "{name}: управляется вариантами",
-    "{variant} / {feature} enabled": "{variant} / включить {feature}"
+    "{variant} / {feature} enabled": "{variant} / включить {feature}",
+    "Delete": "Удалить",
+    "Delete nested": "Удалить вложенные",
+    "Delete all parameters nested under “{group}”?": "Удалить все вложенные параметры группы «{group}»?",
+    "Nested parameters deleted.": "Вложенные параметры удалены.",
+    "Variant actions": "Действия с вариантом",
+    "Only user parameters can be deleted as a group.": "В группе можно удалять только пользовательские параметры.",
+    "Cannot verify group dependencies.": "Не удалось проверить зависимости группы.",
+    "Expand": "Развернуть",
+    "Collapse": "Свернуть",
+    "Rename": "Переименовать",
+    "Move up": "Переместить выше",
+    "Move down": "Переместить ниже"
   },
   "zh": {
     "A group or parameter named {name} already exists.": "名为 {name} 的组或参数已存在。",
@@ -785,6 +821,18 @@
     "{name} — Unused parameter": "{name} — 未使用的参数",
     "{name} — Unused parameter; click to rename": "{name} — 未使用的参数，点击重命名",
     "{name}: controlled by variants": "{name}：由变体控制",
-    "{variant} / {feature} enabled": "{variant} / 启用 {feature}"
+    "{variant} / {feature} enabled": "{variant} / 启用 {feature}",
+    "Delete": "删除",
+    "Delete nested": "删除嵌套参数",
+    "Delete all parameters nested under “{group}”?": "删除“{group}”下的所有嵌套参数？",
+    "Nested parameters deleted.": "已删除嵌套参数。",
+    "Variant actions": "变体操作",
+    "Only user parameters can be deleted as a group.": "只能批量删除用户参数。",
+    "Cannot verify group dependencies.": "无法验证组依赖关系。",
+    "Expand": "展开",
+    "Collapse": "折叠",
+    "Rename": "重命名",
+    "Move up": "上移",
+    "Move down": "下移"
   }
 }

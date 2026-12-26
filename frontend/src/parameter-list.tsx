@@ -20,7 +20,8 @@ import {
 import type { ModelParameterTree, Parameter } from './bridge';
 import { FindReferences } from './find-references';
 import { Collapsible } from './collapsible';
-import { AnimatedList, Presence } from './presence';
+import { AnimatedList } from './presence';
+import { useRowContextMenu } from './row-context-menu';
 import { favoriteFeedback, useChangeMotion, valueHighlight } from './motion';
 import { useParameterDrag } from './parameter-drag';
 import { captureTreeScroll, parameterMatches, searchParameterTree } from './parameter-search';
@@ -212,6 +213,7 @@ function Branch({
         {node.children.size > 0 ? (
           <button
             class="icon tree-toggle"
+            data-row-action={t(open ? 'Collapse' : 'Expand')}
             aria-label={t(open ? 'Collapse {name}' : 'Expand {name}', { name: path })}
             aria-expanded={open}
             onClick={() => setOpen(!open)}
@@ -238,6 +240,7 @@ function Branch({
             )}
             aria-pressed={!!parameter.favorite}
             title={t(parameter.favorite ? 'Remove from favorites' : 'Add to favorites')}
+            data-row-action={t(parameter.favorite ? 'Remove from favorites' : 'Add to favorites')}
             onClick={() => onFavorite(parameter)}
           >
             <Star size={14} fill={parameter.favorite ? 'currentColor' : 'none'} />
@@ -281,6 +284,7 @@ function Branch({
             draggable={false}
             onDragStart={(event) => event.preventDefault()}
             aria-label={renameLabel}
+            data-row-action={t('Rename')}
             onClick={() => {
               setNewName(groupRename ? name : parameter!.name);
               setRenaming(true);
@@ -334,6 +338,7 @@ function Branch({
             aria-label={t('Add parameter under {name}', { name: path })}
             aria-expanded={addingChild}
             title={t('Add nested parameter')}
+            data-row-action={t('Add nested parameter')}
             disabled={busy}
             onClick={() => {
               if (addingChild) closeChild();
@@ -358,6 +363,7 @@ function Branch({
               <button
                 class="tree-value"
                 title={t('Edit expression')}
+                data-row-action={t('Edit expression')}
                 aria-label={t('Edit value {name}', { name: parameter.name })}
                 onClick={() => onEdit(parameter)}
               >
@@ -383,6 +389,8 @@ function Branch({
                 class="icon parameter-delete"
                 aria-label={t('Delete {name}', { name: parameter.name })}
                 title={t('Delete parameter')}
+                data-row-action={t('Delete')}
+                disabled={busy}
                 onClick={() => onDelete(parameter)}
               >
                 <X size={13} />
@@ -410,6 +418,7 @@ export function ParameterList({
   createdParameters,
   onEdit,
   onDelete,
+  onDeleteNested,
   onRename,
   onRenameGroup,
   onFavorite,
@@ -431,6 +440,7 @@ export function ParameterList({
   documentId?: string;
   onEdit: (parameter: Parameter) => void;
   onDelete: (parameter: Parameter) => void;
+  onDeleteNested?: (group: string) => void;
   onRename?: (parameter: Parameter, name: string) => Promise<boolean>;
   onRenameGroup?: (group: string, newGroup: string) => Promise<boolean>;
   editingName?: string;
@@ -439,42 +449,10 @@ export function ParameterList({
 }) {
   const [activeRename, setActiveRename] = useState<symbol | null>(null);
   const [activeChild, setActiveChild] = useState<symbol | null>(null);
-  const [context, setContext] = useState<{ name: string; x: number; y: number } | null>(null);
+  const t = useTranslation();
+  const menu = useRowContextMenu<HTMLElement>(t('Parameter actions'));
   const moving = useParameterDrag(parameters, onRename, busy, editor, onRenameGroup);
-  const menu = useRef<HTMLDivElement>(null);
-  const origin = useRef<HTMLElement | null>(null);
-  useLayoutEffect(() => {
-    if (!context || !menu.current) return;
-    const element = menu.current;
-    const bounds = element.getBoundingClientRect();
-    element.style.left = `${Math.max(4, Math.min(context.x, innerWidth - bounds.width - 4))}px`;
-    element.style.top = `${Math.max(4, Math.min(context.y, innerHeight - bounds.height - 4))}px`;
-    element.querySelector('button')?.focus({ preventScroll: true });
-    const close = () => setContext(null);
-    const outside = (event: PointerEvent) => {
-      if (!element.contains(event.target as globalThis.Node)) close();
-    };
-    const key = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') {
-        event.preventDefault();
-        close();
-        origin.current?.focus({ preventScroll: true });
-      } else if (event.key === 'Tab') close();
-    };
-    document.addEventListener('pointerdown', outside, true);
-    document.addEventListener('keydown', key, true);
-    window.addEventListener('scroll', close, true);
-    window.addEventListener('resize', close);
-    window.addEventListener('blur', close);
-    return () => {
-      document.removeEventListener('pointerdown', outside, true);
-      document.removeEventListener('keydown', key, true);
-      window.removeEventListener('scroll', close, true);
-      window.removeEventListener('resize', close);
-      window.removeEventListener('blur', close);
-    };
-  }, [context]);
-  useEffect(() => setContext(null), [parameters]);
+  useEffect(() => menu.close(), [parameters, busy]);
   const [normalExpansion, setNormalExpansion] = useState({
     open: false,
     states: {} as Record<string, boolean>,
@@ -555,7 +533,6 @@ export function ParameterList({
     ? (searchExpansion.states['$models'] ?? searchExpansion.open)
     : modelsOpen;
   const [editSection, setEditSection] = useState<ParameterSection>('named');
-  const t = useTranslation();
   const [sort, setSort] = useState(readParameterSort);
   function changeSort(next: Sort) {
     setSort(next);
@@ -650,39 +627,64 @@ export function ParameterList({
         onPointerDown={moving.pointerDown}
         onClickCapture={moving.click}
         onContextMenu={(event) => {
-          if ((event.shiftKey && event.button === 2) || !(event.target instanceof Element)) return;
-          if (event.target.closest('input, textarea, [contenteditable="true"]')) return;
-          const row = event.target.closest<HTMLElement>('[data-parameter-name]');
-          const name = row?.dataset.parameterName;
-          if (!name || !row || !onCopyReference) return;
-          event.preventDefault();
-          origin.current = row.querySelector<HTMLElement>('button') || null;
-          setContext({ name, x: event.clientX, y: event.clientY });
+          if (!(event.target instanceof Element)) return;
+          const row = event.target.closest<HTMLElement>('.tree-row');
+          if (!row) return;
+          if (
+            row.querySelector('[data-row-action]') ||
+            (row.dataset.parameterName && onCopyReference) ||
+            (row.dataset.parameterGroup && onDeleteNested)
+          )
+            menu.open(event, row, row);
         }}
       >
-        <Presence show={!!context}>
-          {context && (
-            <div
-              ref={menu}
-              class="parameter-context-menu"
-              role="menu"
-              aria-label={t('Parameter actions')}
-            >
-              <button
-                role="menuitem"
-                onClick={() => {
-                  // Use the native name rather than the shortened label or dotted display path.
-                  onCopyReference?.(context.name);
-                  setContext(null);
-                  origin.current?.focus({ preventScroll: true });
-                }}
-              >
-                {t('Copy parameter reference')}
-                <small>{context.name}</small>
-              </button>
-            </div>
-          )}
-        </Presence>
+        {menu.render((row) => {
+          const { parameterName, parameterGroup } = row.dataset;
+          const buttons = Array.from(
+            row.querySelectorAll<HTMLButtonElement>('button[data-row-action]'),
+          );
+          return (
+            <>
+              {parameterName && onCopyReference && (
+                <button
+                  type="button"
+                  role="menuitem"
+                  onClick={() => menu.select(() => onCopyReference(parameterName))}
+                >
+                  {t('Copy parameter reference')}
+                  <small>{parameterName}</small>
+                </button>
+              )}
+              {buttons.map((button) => (
+                <button
+                  key={button.dataset.rowAction}
+                  type="button"
+                  role="menuitem"
+                  disabled={button.disabled}
+                  onClick={() =>
+                    menu.select(() => {
+                      if (button.isConnected) button.click();
+                    })
+                  }
+                >
+                  {button.dataset.rowAction}
+                </button>
+              ))}
+              {parameterGroup && onDeleteNested && (
+                <button
+                  type="button"
+                  role="menuitem"
+                  disabled={busy}
+                  onClick={() =>
+                    menu.select(() => onDeleteNested(parameterGroup.replaceAll('.', '_')))
+                  }
+                >
+                  {t('Delete nested')}
+                </button>
+              )}
+            </>
+          );
+        })}
         <div class="section-body">
           <Collapsible open={searchOpen} class="parameter-search-reveal">
             <div class="parameter-search" role="search">

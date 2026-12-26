@@ -422,6 +422,66 @@ describe('global variant table', () => {
       'Patio',
     ]);
   });
+  it('renames, duplicates, reorders and confirms deletion from a variant row menu', async () => {
+    const action = mount({
+      ...model,
+      variants: [saved, { ...saved, id: 'garden', name: 'Garden' }],
+    });
+    open();
+
+    function openMenu(target: Element) {
+      const event = new MouseEvent('contextmenu', { button: 2, bubbles: true, cancelable: true });
+      act(() => {
+        target.dispatchEvent(event);
+      });
+      return event.defaultPrevented;
+    }
+    function row(id: string) {
+      return host.querySelector(`[data-variant-id="${id}"]`)!;
+    }
+    function menuItems() {
+      return Array.from(
+        host.querySelectorAll('[aria-label="Variant actions"] [role="menuitem"]'),
+        (item) => item.textContent,
+      );
+    }
+
+    expect(openMenu(row('compact'))).toBe(true);
+    expect(menuItems()).toEqual(['Rename', 'Duplicate variant', 'Move down', 'Delete']);
+    click('Rename');
+    const nameInput = host.querySelector<HTMLInputElement>('[aria-label="Variant name"]')!;
+    expect(openMenu(nameInput)).toBe(false);
+    expect(menuItems()).toEqual([]);
+    input('Variant name', 'Short');
+    act(() => nameInput.blur());
+
+    openMenu(row('compact'));
+    click('Duplicate variant');
+    expect(host.querySelector<HTMLInputElement>('[aria-label="Variant name"]')?.value).toBe(
+      'Short copy',
+    );
+    openMenu(row('compact'));
+    click('Move down');
+    expect(host.querySelector('[data-reorder-rows="0"]')).toBe(row('garden'));
+    openMenu(host.querySelector('[data-reorder-rows="2"]')!);
+    expect(menuItems()).toEqual(['Rename', 'Duplicate variant', 'Move up', 'Delete']);
+    click('Move up');
+
+    openMenu(row('garden'));
+    click('Delete');
+    expect(host.querySelector('.variant-inline-confirm')?.textContent).toContain('Garden');
+    click('Keep variant');
+    expect(row('garden')).toBeTruthy();
+    openMenu(row('garden'));
+    click('Delete');
+    click('Delete variant');
+    expect(action).not.toHaveBeenCalled();
+    await save();
+    expect(action.mock.calls[0][1].variants.map((r: { name: string }) => r.name)).toEqual([
+      'Short copy',
+      'Short',
+    ]);
+  });
   it('blocks duplicate names and preserves a rejected draft', async () => {
     const action = mount(model, vi.fn().mockResolvedValue(false));
     open();

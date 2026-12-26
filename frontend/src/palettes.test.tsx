@@ -1281,3 +1281,81 @@ it('does not apply a retained preview when the draft returns to old text during 
   act(() => apply.click());
   expect(requests.some((r) => r.action === 'parameters.apply')).toBe(false);
 });
+
+it('confirms deletion of the complete nested group even while search hides a descendant', async () => {
+  // jsdom does not implement modal dialogs.
+  Object.defineProperties(HTMLDialogElement.prototype, {
+    showModal: {
+      configurable: true,
+      value(this: HTMLDialogElement) {
+        this.setAttribute('open', '');
+      },
+    },
+    close: {
+      configurable: true,
+      value(this: HTMLDialogElement) {
+        this.removeAttribute('open');
+      },
+    },
+  });
+  try {
+    const parameters = ['box', 'box_width', 'box_inner_height', 'other_width'].map((name) => ({
+      name,
+      value: 2,
+      expression: '2 mm',
+      unit: 'mm',
+      entityToken: name,
+    }));
+    const calls = mount('#parameters', false, undefined, parameters);
+    await vi.waitFor(() => expect(host.textContent).toContain('Design'));
+    const searchButton = host.querySelector<HTMLButtonElement>(
+      'button[aria-label="Show parameter search"]',
+    )!;
+    act(() => searchButton.click());
+    const search = host.querySelector<HTMLInputElement>('input[type="search"]')!;
+    act(() => {
+      search.value = 'box_width';
+      search.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+    expect(host.querySelector('[data-parameter-name="box_inner_height"]')).toBeNull();
+
+    function openNestedConfirmation() {
+      act(() => {
+        host
+          .querySelector('[data-parameter-group="box"]')!
+          .dispatchEvent(
+            new MouseEvent('contextmenu', { button: 2, bubbles: true, cancelable: true }),
+          );
+      });
+      const nested = Array.from(host.querySelectorAll<HTMLButtonElement>('[role="menuitem"]')).find(
+        (item) => item.textContent === 'Delete nested',
+      )!;
+      act(() => nested.click());
+      expect(host.querySelector('dialog[open] h2')?.textContent).toBe('Delete 2 parameters?');
+    }
+
+    openNestedConfirmation();
+    act(() => host.querySelector<HTMLButtonElement>('dialog[open] button')!.click());
+    expect(calls.some(({ action }) => action === 'parameters.deleteNested')).toBe(false);
+
+    openNestedConfirmation();
+    await act(async () => host.querySelector<HTMLButtonElement>('dialog[open] .danger')!.click());
+    expect(calls.filter(({ action }) => action === 'parameters.deleteNested')).toEqual([
+      expect.objectContaining({
+        documentId: 'doc',
+        payload: {
+          group: 'box',
+          parameters: parameters.slice(1, 3).map(({ name, entityToken, expression, unit }) => ({
+            name,
+            entityToken,
+            expression,
+            unit,
+          })),
+        },
+      }),
+    ]);
+  } finally {
+    Reflect.deleteProperty(HTMLDialogElement.prototype, 'showModal');
+    Reflect.deleteProperty(HTMLDialogElement.prototype, 'close');
+  }
+});

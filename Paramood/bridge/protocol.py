@@ -27,6 +27,7 @@ def dispatch(adapter, message):
             'parameters.preview',
             'parameters.apply',
             'parameters.delete',
+            'parameters.deleteNested',
             'parameters.rename',
             'parameters.renameGroup',
             'parameters.favorite',

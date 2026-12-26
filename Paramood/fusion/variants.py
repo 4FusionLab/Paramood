@@ -124,9 +124,7 @@ class VariantsMixin(VariantTableMixin):
                 'variantSnapshotToken': self._snapshot_token(design, 'variants'),
                 'variantColumns': columns,
                 'variantTableVersion': table['version'],
-                'timelineFeatures': [
-                    self._feature_entry(f) for f in self._timeline_features(design)
-                ],
+                'timelineFeatures': self._timeline_feature_entries(design),
             }
         except Exception as exc:
             return {'variants': [], 'activeVariantId': None, 'variantsError': str(exc)}

@@ -19,6 +19,7 @@ _app = None
 _ui = None
 _adapter = None
 _palettes = {}
+_palette_html_handlers = {}
 _handlers = []
 _controls = []
 _definitions = []
@@ -171,25 +172,78 @@ class HtmlHandler(adsk.core.HTMLEventHandler):
         super().__init__()
         self.mode = mode
         self.initial_height = None
+        self.fitted_height = None
+        self.fitted_viewport_height = None
+        self.was_auto_fitted = False
+        self.refit_on_state = False
 
-    def _fit_initial_height(self):
-        initial_height, self.initial_height = self.initial_height, None
-        if initial_height is None:
-            return
+    def _docked_palette(self):
         palette = _palettes.get(self.mode)
         if (
-            not palette
-            or not palette.isValid
-            or not palette.isVisible
-            or palette.height != initial_height
-            or palette.dockingState != adsk.core.PaletteDockingStates.PaletteDockStateRight
-            or not getattr(palette, 'isDockedInCanvas', True)
+            palette
+            and palette.isValid
+            and palette.isVisible
+            and palette.dockingState == adsk.core.PaletteDockingStates.PaletteDockStateRight
+            and getattr(palette, 'isDockedInCanvas', True)
         ):
+            return palette
+        return None
+
+    def remember_height_before_switch(self):
+        palette = self._docked_palette() if self.fitted_height is not None else None
+        self.was_auto_fitted = bool(palette and palette.height == self.fitted_height)
+
+    def refit_after_switch(self):
+        # Fusion can restore a different dock height for the next document.
+        self.refit_on_state = self.refit_on_state or self.was_auto_fitted
+        self.was_auto_fitted = False
+
+    def _fit_initial_height(self):
+        if self.initial_height is None and not self.refit_on_state:
             return
         viewport = _app.activeViewport
-        if viewport and viewport.height > initial_height:
+        if not viewport or not viewport.height:
+            # Activation can arrive before Fusion has laid out the viewport.
+            return
+        initial_height, self.initial_height = self.initial_height, None
+        refit, self.refit_on_state = self.refit_on_state, False
+        palette = self._docked_palette()
+        if not palette or (not refit and palette.height != initial_height):
+            return
+        self._fit_height(palette, viewport.height)
+
+    def _fit_height(self, palette, viewport_height):
+        if viewport_height > palette.height:
             # Fusion caps the height to the space available under the ViewCube.
-            palette.setSize(palette.width, viewport.height)
+            palette.setSize(palette.width, viewport_height)
+        self.fitted_height = palette.height
+        self.fitted_viewport_height = viewport_height
+
+    def fit_after_viewport_resize(self):
+        if self.fitted_viewport_height is None or self.refit_on_state:
+            return
+        viewport = _app.activeViewport
+        palette = self._docked_palette()
+        if not viewport or not viewport.height or not palette:
+            return
+        delta = viewport.height - self.fitted_viewport_height
+        if delta == 0 and palette.height == self.fitted_height:
+            return
+        # Fusion can cap the current height before the WebView sees the window resize.
+        capped = self.fitted_height + min(0, delta)
+        if delta and palette.height in (self.fitted_height, capped):
+            if palette.height != capped or delta > 0:
+                previous = self.fitted_height
+                palette.setSize(palette.width, viewport.height)
+                if palette.height == previous:
+                    # The native dock may still be processing the window geometry.
+                    return
+            self.fitted_height = palette.height
+            self.fitted_viewport_height = viewport.height
+        else:
+            # A change that is independent of the viewport belongs to the user.
+            self.fitted_height = None
+            self.fitted_viewport_height = None
 
     def notify(self, args):
         global _pending, _pending_palette, _pending_prefill, _pending_selection
@@ -207,6 +261,7 @@ class HtmlHandler(adsk.core.HTMLEventHandler):
                 'cleanup.close',
                 'parameters.open',
                 'parameters.prefill.ack',
+                'palette.layout',
             ):
                 request_id = message.get('requestId')
                 if not isinstance(request_id, str) or not request_id:
@@ -238,6 +293,9 @@ class HtmlHandler(adsk.core.HTMLEventHandler):
                         _palettes['cleanup'].isVisible = False
                     elif action == 'cleanup.open':
                         _show_palette('cleanup')
+                    elif action == 'palette.layout':
+                        if self.mode == 'parameters':
+                            self.fit_after_viewport_resize()
                     elif action == 'parameters.prefill.ack':
                         ack = message.get('payload', {}).get('prefillId')
                         if (
@@ -272,6 +330,7 @@ class HtmlHandler(adsk.core.HTMLEventHandler):
             elif action in (
                 'parameters.apply',
                 'parameters.delete',
+                'parameters.deleteNested',
                 'parameters.rename',
                 'parameters.renameGroup',
                 'parameters.favorite',
@@ -641,15 +700,13 @@ def _show_palette(mode):
         )
         width, height = (359, 449) if mode == 'cleanup' else (425, 260)
         if mode == 'parameters':
+            viewport = getattr(_app, 'activeViewport', None)
+            if viewport and viewport.height > 0:
+                height = viewport.height
             add_transparent = getattr(palettes, 'addTransparent', None)
             if add_transparent:
                 # Keep the web content's alpha when the user undocks the palette.
-                viewport = getattr(_app, 'activeViewport', None)
-                # The transparent palette retains its initial height when docked.
-                viewport_height = viewport.height if viewport else 0
-                palette = add_transparent(
-                    *palette_args, False, width, viewport_height if viewport_height > 0 else height
-                )
+                palette = add_transparent(*palette_args, False, width, height)
         if not palette:
             palette = palettes.add(*palette_args, width, height, True)
         if not palette:
@@ -657,6 +714,7 @@ def _show_palette(mode):
         _palettes[mode] = palette
         _ready_modes.discard(mode)
         html_handler = HtmlHandler(mode)
+        _palette_html_handlers[mode] = html_handler
         _listen(palette.incomingFromHTML, html_handler)
         _listen(palette.closed, PaletteClosed(mode))
         if mode == 'cleanup':
@@ -670,9 +728,8 @@ def _show_palette(mode):
             if hasattr(palette, 'isDockedInCanvas'):
                 palette.isDockedInCanvas = True
             palette.dockingState = adsk.core.PaletteDockingStates.PaletteDockStateRight
-            if getattr(palette, 'isTransparent', False):
-                # The first WebView request arrives after Fusion has laid out the dock.
-                html_handler.initial_height = palette.height
+            # The first WebView request arrives after Fusion has laid out the dock.
+            html_handler.initial_height = palette.height
     else:
         _palettes[mode] = palette
     palette.isVisible = True
@@ -737,9 +794,19 @@ class DocumentChanged(adsk.core.DocumentEventHandler):
         _broadcast('state.changed', {})
 
 
+class DocumentDeactivating(adsk.core.DocumentEventHandler):
+    def notify(self, args):
+        handler = _palette_html_handlers.get('parameters')
+        if handler:
+            handler.remember_height_before_switch()
+
+
 class DocumentActivated(adsk.core.DocumentEventHandler):
     def notify(self, args):
         try:
+            handler = _palette_html_handlers.get('parameters')
+            if handler:
+                handler.refit_after_switch()
             DocumentChanged().notify(args)
             _show_requested_palettes(missing_only=True)
         except Exception:
@@ -808,6 +875,7 @@ def run(context):
             old_cleanup = panel.controls.itemById('ParamoodCleanup')
             if old_cleanup:
                 old_cleanup.deleteMe()
+        _listen(_app.documentDeactivating, DocumentDeactivating())
         _listen(_app.documentActivated, DocumentActivated())
         for event in (_app.documentClosed, _app.documentOpened):
             _listen(event, DocumentChanged())
@@ -866,6 +934,7 @@ def stop(context):
         if palette and palette.isValid:
             palette.deleteMe()
     _palettes.clear()
+    _palette_html_handlers.clear()
     _ready_modes.clear()
     _applying = False
     _apply_destroyed = False

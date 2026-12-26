@@ -408,6 +408,14 @@ kbd {
 .dialog p {
   color: var(--muted);
 }
+.nested-delete-dialog {
+  width: calc(100% - 32px);
+  border: 1px solid var(--border);
+  color: var(--text);
+}
+.nested-delete-dialog::backdrop {
+  background: #0007;
+}
 .token-number {
   color: color-mix(in srgb, var(--token-number) var(--palette-token-weight, 100%), var(--text));
 }
@@ -2040,7 +2048,7 @@ body > .cm-tooltip {
   overflow-wrap: anywhere;
 }
 
-:is(.parameter-context-menu, .palette-edit-menu) {
+:is(.row-context-menu, .palette-edit-menu) {
   position: fixed;
   z-index: 1000;
   max-width: calc(100vw - 8px);
@@ -2051,13 +2059,17 @@ body > .cm-tooltip {
   color: var(--text);
   box-shadow: 0 3px 12px #0003;
 }
-:is(.parameter-context-menu, .palette-edit-menu) button {
+:is(.row-context-menu, .palette-edit-menu) button {
   display: block;
   width: 100%;
   padding: 6px 10px;
   text-align: left;
 }
-.parameter-context-menu small {
+.row-context-menu {
+  max-height: calc(100vh - 8px);
+  overflow: auto;
+}
+.row-context-menu small {
   display: block;
   color: var(--muted);
   overflow-wrap: anywhere;

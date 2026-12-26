@@ -171,24 +171,54 @@ class VariantTableMixin:
         return features
 
     @staticmethod
-    def _feature_entry(feature):
+    def _feature_token(feature):
+        try:
+            return feature.entityToken
+        except RuntimeError:
+            # Some valid timeline features cannot provide a reference key in Fusion.
+            return None
+
+    def _feature_entry(self, feature):
+        token = self._feature_token(feature)
+        if not token:
+            return None
         return {
             'name': feature.name,
-            'entityToken': feature.entityToken,
+            'entityToken': token,
             'enabled': not feature.isSuppressed,
         }
+
+    def _timeline_feature_entries(self, design):
+        entries = []
+        for feature in self._timeline_features(design):
+            entry = self._feature_entry(feature)
+            if entry is not None:
+                entries.append(entry)
+        return entries
 
     def _resolve_variant_feature(self, design, entry):
         try:
             matches = design.findEntityByToken(entry['entityToken'])
             feature = adsk.fusion.Feature.cast(matches[0]) if len(matches) == 1 else None
-            return feature if feature and feature.isValid and feature.isParametric else None
+            # A saved token can still resolve while Fusion no longer issues a token for the
+            # feature. In that case it is outside the current mutation snapshot.
+            if (
+                feature
+                and feature.isValid
+                and feature.isParametric
+                and self._feature_token(feature)
+            ):
+                return feature
         except RuntimeError:
-            return None
+            pass
+        return None
 
     def _variant_feature_snapshot(self, design):
         # Include all candidates so newly selected features cannot bypass stale-request checks.
-        return [(f.name, f.entityToken, f.isSuppressed) for f in self._timeline_features(design)]
+        return [
+            (entry['name'], entry['entityToken'], not entry['enabled'])
+            for entry in self._timeline_feature_entries(design)
+        ]
 
     def _variant_timeline_selection(self):
         design = self._design()
@@ -209,12 +239,15 @@ class VariantTableMixin:
             feature = adsk.fusion.Feature.cast(entity)
             if not feature or not feature.isValid or not feature.isParametric:
                 continue
+            entry = self._feature_entry(feature)
             # Reject foreign-document entities and compare resolved objects, not token strings.
-            matches = design.findEntityByToken(feature.entityToken)
-            if len(matches) != 1 or matches[0] != feature or any(feature == f for f in seen):
+            if (
+                entry is None
+                or self._resolve_variant_feature(design, entry) != feature
+                or any(feature == f for f in seen)
+            ):
                 continue
             seen.append(feature)
-            entry = self._feature_entry(feature)
             for column in configured:
                 if self._resolve_variant_feature(design, column) == feature:
                     entry['entityToken'] = column['entityToken']
