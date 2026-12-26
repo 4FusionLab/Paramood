@@ -260,6 +260,7 @@ def test_selection_status_push_reads_latest_selection_and_targets_main_palette(e
         'parameters.rename',
         'parameters.favorite',
         'parameters.delete',
+        'parameters.deleteNested',
         'parameters.renameGroup',
         'variants.table.save',
         'variants.apply',
@@ -711,12 +712,12 @@ def test_palette_titles_identify_each_tool(entry):
         ('parameters', 'supported', 883, [('transparent', False, (False, 425, 883))]),
         ('parameters', 'supported', None, [('transparent', False, (False, 425, 260))]),
         ('parameters', 'supported', 0, [('transparent', False, (False, 425, 260))]),
-        ('parameters', 'legacy', 883, [('ordinary', False, (425, 260, True))]),
+        ('parameters', 'legacy', 883, [('ordinary', False, (425, 883, True))]),
         (
             'parameters',
             'unavailable',
             883,
-            [('transparent', False, (False, 425, 883)), ('ordinary', False, (425, 260, True))],
+            [('transparent', False, (False, 425, 883)), ('ordinary', False, (425, 883, True))],
         ),
         ('cleanup', 'supported', 883, [('ordinary', False, (359, 449, True))]),
     ],
@@ -768,9 +769,11 @@ def test_transparent_host_only_for_main_palette(
     if mode == 'parameters':
         assert entry._palettes[mode].dockingState == 4
         assert entry._palettes[mode].isDockedInCanvas is True
+        assert entry._palette_html_handlers[mode].initial_height == entry._palettes[mode].height
 
 
-def test_reopening_main_palette_keeps_manual_dimensions(entry):
+@pytest.mark.parametrize('reopen_via_workspace', [False, True], ids=['command', 'workspace'])
+def test_reopening_main_palette_keeps_manual_dimensions(entry, reopen_via_workspace):
     palette = SimpleNamespace(isValid=True, isVisible=False, width=447, height=610)
     requested_ids = []
 
@@ -779,16 +782,22 @@ def test_reopening_main_palette_keeps_manual_dimensions(entry):
         return palette
 
     entry._ui = SimpleNamespace(palettes=SimpleNamespace(itemById=find_palette))
+    entry._app = SimpleNamespace(isStartupComplete=True)
+    entry._adapter = SimpleNamespace(_design=lambda: object())
 
-    assert entry._show_palette('parameters') is palette
+    if reopen_via_workspace:
+        entry.WorkspaceChanged().notify(None)
+    else:
+        assert entry._show_palette('parameters') is palette
     assert requested_ids == ['ParamoodParameters']
     assert palette.isVisible
     assert (palette.width, palette.height) == (447, 610)
 
 
 @pytest.mark.parametrize('first_height, expected_sizes', [(260, [(425, 1029)]), (410, [])])
+@pytest.mark.parametrize('first_viewport_height', [1029, 0], ids=['ready', 'deferred'])
 def test_first_state_request_fits_new_palette_without_overriding_manual_height(
-    entry, monkeypatch, first_height, expected_sizes
+    entry, monkeypatch, first_height, expected_sizes, first_viewport_height
 ):
     sizes = []
     palette = SimpleNamespace(
@@ -800,7 +809,8 @@ def test_first_state_request_fits_new_palette_without_overriding_manual_height(
         isDockedInCanvas=True,
         setSize=lambda width, height: sizes.append((width, height)),
     )
-    entry._app = SimpleNamespace(activeViewport=SimpleNamespace(height=1029))
+    viewport = SimpleNamespace(height=first_viewport_height)
+    entry._app = SimpleNamespace(activeViewport=viewport)
     entry._palettes = {'parameters': palette}
     entry.adsk.core.PaletteDockingStates = SimpleNamespace(PaletteDockStateRight=4)
     monkeypatch.setattr(entry, '_respond', lambda mode, message: None)
@@ -809,9 +819,122 @@ def test_first_state_request_fits_new_palette_without_overriding_manual_height(
     request = SimpleNamespace(action='request', data=json.dumps({'action': 'state.get'}))
     handler.notify(request)
     assert request.returnData == 'OK'
+    if not first_viewport_height:
+        assert sizes == []
+        viewport.height = 1029
+        handler.notify(request)
     palette.height = 260
     handler.notify(request)
     assert sizes == expected_sizes
+
+
+@pytest.mark.parametrize('height_before_switch', [851, 600])
+@pytest.mark.parametrize('activation_count', [1, 2], ids=['single', 'duplicate'])
+@pytest.mark.parametrize('first_viewport_height', [1029, 0], ids=['ready', 'deferred'])
+def test_document_switch_refits_automatic_height_and_preserves_manual_height(
+    entry, monkeypatch, height_before_switch, activation_count, first_viewport_height
+):
+    palette = SimpleNamespace(
+        width=425,
+        height=height_before_switch,
+        dockingState=4,
+        isValid=True,
+        isVisible=True,
+        isDockedInCanvas=True,
+    )
+    sizes = []
+
+    def set_size(width, height):
+        sizes.append((width, height))
+        palette.height = 851  # Fusion caps the in-canvas height.
+
+    palette.setSize = set_size
+    viewport = SimpleNamespace(height=first_viewport_height)
+    entry._app = SimpleNamespace(activeViewport=viewport)
+    entry._palettes = {'parameters': palette}
+    entry.adsk.core.PaletteDockingStates = SimpleNamespace(PaletteDockStateRight=4)
+    handler = entry.HtmlHandler('parameters')
+    handler.fitted_height = 851
+    entry._palette_html_handlers = {'parameters': handler}
+    monkeypatch.setattr(entry, '_respond', lambda mode, message: None)
+    monkeypatch.setattr(entry, '_broadcast', lambda action, data: None)
+    monkeypatch.setattr(entry, '_show_requested_palettes', lambda missing_only: None)
+    entry._adapter = SimpleNamespace(invalidate=lambda: None)
+
+    entry.DocumentDeactivating().notify(None)
+    palette.height = 616  # Fusion restored the next document's stored dock layout.
+    for _ in range(activation_count):
+        entry.DocumentActivated().notify(None)
+    request = SimpleNamespace(action='request', data=json.dumps({'action': 'state.get'}))
+    handler.notify(request)
+    if not first_viewport_height:
+        assert sizes == []
+        viewport.height = 1029
+        handler.notify(request)
+    handler.notify(request)
+    assert sizes == ([(425, 1029)] if height_before_switch == 851 else [])
+    assert palette.height == (851 if height_before_switch == 851 else 616)
+
+
+@pytest.mark.parametrize('manual_height', [None, 600])
+def test_layout_tracks_window_shrink_and_growth_without_overriding_manual_resize(
+    entry, monkeypatch, manual_height
+):
+    viewport = SimpleNamespace(height=1154)
+    sizes = []
+    palette = SimpleNamespace(
+        height=976, width=425, isValid=True, isVisible=True, isDockedInCanvas=True, dockingState=4
+    )
+
+    def set_size(width, height):
+        sizes.append((width, height))
+        palette.height = height - 178
+
+    palette.setSize = set_size
+    entry.adsk.core.PaletteDockingStates = SimpleNamespace(PaletteDockStateRight=4)
+    entry._app = SimpleNamespace(activeViewport=viewport)
+    entry._palettes = {'parameters': palette}
+    entry._adapter = SimpleNamespace(document_id='doc')
+    responses = []
+    monkeypatch.setattr(entry, '_send', lambda mode, action, data: responses.append(data))
+    handler = entry.HtmlHandler('parameters')
+    handler.fitted_height = palette.height
+    handler.fitted_viewport_height = viewport.height
+
+    def check_layout(document_id='doc'):
+        handler.notify(
+            SimpleNamespace(
+                action='request',
+                data=json.dumps(
+                    {
+                        'action': 'palette.layout',
+                        'requestId': 'layout',
+                        'documentId': document_id,
+                    }
+                ),
+            )
+        )
+
+    if manual_height is not None:
+        palette.height = manual_height
+        check_layout()
+    viewport.height = 864
+    if manual_height is None:
+        palette.height = 686  # Fusion shrinks the dock itself.
+    check_layout()
+    viewport.height = 1154
+    check_layout('other')
+    assert responses[-1]['error']['code'] == 'STALE_DOCUMENT'
+    assert sizes == []
+    check_layout()
+    check_layout()
+    assert responses[-1]['ok']
+    if manual_height is None:
+        assert palette.height == 976
+        assert sizes == [(425, 1154)]
+    else:
+        assert palette.height == manual_height
+        assert sizes == []
 
 
 def test_external_command_end_refreshes_palette_without_invalidating_document(entry, monkeypatch):
@@ -926,8 +1049,6 @@ def test_group_rename_always_starts_a_command_instead_of_direct_apply(entry, mon
 @pytest.fixture
 def native_transaction(entry, monkeypatch):
     """Real bridge/adapter with a native preview and an abortable command transaction."""
-    import copy
-
     events, responses, command_args = [], [], []
 
     class Parameters(list):
@@ -956,6 +1077,8 @@ def native_transaction(entry, monkeypatch):
         value=1.0,
         valueType=0,
         isFavorite=False,
+        isValid=True,
+        isDeletable=True,
         dependencyParameters=[],
         dependentParameters=[],
     )
@@ -1002,14 +1125,17 @@ def native_transaction(entry, monkeypatch):
     def execute():
         assert ui.activeCommand == 'SelectCommand'
         events.append('transaction.start')
-        before, raw = copy.deepcopy(vars(parameter)), attributes.raw
+        before = [(p, vars(p).copy()) for p in params]
+        raw = attributes.raw
         ui.activeCommand = 'ParamoodApply'
         args = SimpleNamespace(executeFailed=False, executeFailedMessage='')
         entry.ApplyExecute().notify(args)
         command_args.append(args)
         if args.executeFailed:
-            vars(parameter).clear()
-            vars(parameter).update(before)
+            params[:] = [p for p, _ in before]
+            for item, fields in before:
+                vars(item).clear()
+                vars(item).update(fields)
             attributes.raw = raw
             events.append('transaction.abort')
         else:
@@ -1290,6 +1416,64 @@ def test_delete_rechecks_target_after_preview_before_first_write(native_transact
     assert response['error']['code'] == 'CONFLICT'
     assert calls == []
     assert model.events[-1] == 'transaction.abort'
+
+
+def test_nested_delete_aborts_previous_deletions_if_fusion_refuses(native_transaction):
+    model = native_transaction
+    parameters = model.design.allParameters
+    base = model.parameter
+    leaf = SimpleNamespace(
+        name='tray_leaf',
+        entityToken='leaf-token',
+        expression='tray_depth/2',
+        unit='mm',
+        isValid=True,
+        isDeletable=True,
+        dependencyParameters=[base],
+        dependentParameters=[],
+    )
+    parameters.append(leaf)
+    calls = []
+
+    def remove_leaf():
+        calls.append(leaf.name)
+        parameters.remove(leaf)
+        leaf.isValid = False
+        return True
+
+    def refuse_base():
+        calls.append(base.name)
+        return True
+
+    def restore_dependencies_after_preview():
+        base.dependentParameters = [leaf]
+        leaf.deleteMe = remove_leaf
+        base.deleteMe = refuse_base
+
+    restore_dependencies_after_preview()
+    model.ui.on_terminate = restore_dependencies_after_preview
+    response = model.request(
+        'parameters.deleteNested',
+        {
+            'group': 'tray',
+            'parameters': [
+                {
+                    'name': p.name,
+                    'entityToken': p.entityToken,
+                    'expression': p.expression,
+                    'unit': p.unit,
+                }
+                for p in parameters
+            ],
+        },
+    )
+    assert not response['ok']
+    assert response['error']['code'] == 'DELETE_FAILED'
+    assert calls == ['tray_leaf', 'tray_depth']
+    assert model.command_args[-1].executeFailed
+    assert model.events == ['native.terminate', 'transaction.start', 'transaction.abort']
+    assert list(parameters) == [base, leaf]
+    assert all(p.isValid for p in parameters)
 
 
 @pytest.mark.parametrize('terminate', ['false', 'still-active'])

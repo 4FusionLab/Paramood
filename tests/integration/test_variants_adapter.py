@@ -303,10 +303,17 @@ def test_timeline_selection_is_read_only_and_rejects_foreign_and_nonfeature_enti
 
 class Feature:
     def __init__(self, name, log, enabled=True):
-        self.name, self.entityToken = name, 'feature-' + name
+        self.name, self._token = name, 'feature-' + name
         self.isValid = self.isParametric = True
         self._suppressed, self.log = not enabled, log
         self.reject_suppress = False
+        self.reject_token = False
+
+    @property
+    def entityToken(self):
+        if self.reject_token:
+            raise RuntimeError('2 : InternalValidationError : XI::Utils::referenceKey')
+        return self._token
 
     @property
     def isSuppressed(self):
@@ -331,9 +338,53 @@ def features_model(model):
     design.timeline = SimpleNamespace(count=2, item=lambda i: items[i])
     find = design.findEntityByToken
     design.findEntityByToken = lambda token: (
-        [f for f in (parent, child) if f.entityToken == token and f.isValid] or find(token)
+        [f for f in (parent, child) if f._token == token and f.isValid] or find(token)
     )
     return parent, child, log
+
+
+def test_feature_without_token_does_not_disable_other_variant_candidates(model):
+    adapter, design, _, calls = model
+    parent, child, log = features_model(model)
+    parent.reject_token = True
+    selection = [SimpleNamespace(entity=feature) for feature in (parent, child)]
+    adapter.app.userInterface.activeSelections = SimpleNamespace(
+        count=len(selection), item=selection.__getitem__
+    )
+
+    state = adapter._variants_state(design)
+    assert 'variantsError' not in state
+    assert state['timelineFeatures'] == [adapter._feature_entry(child)]
+    assert adapter.request('variants.selection.get', {})['features'] == state['timelineFeatures']
+    assert state['variantSnapshotToken'] == adapter._snapshot_token(design, 'variants')
+    child.isSuppressed = True
+    assert state['variantSnapshotToken'] != adapter._snapshot_token(design, 'variants')
+    assert not calls and log == [('Child', True)]
+
+
+def test_previously_saved_feature_without_token_remains_missing_and_blocks_apply(model):
+    adapter, design, params, calls = model
+    parent, child, log = features_model(model)
+    table = table_save(adapter, params[:1], ('20 mm',))
+    row = table['variants'][0]
+    row['features'] = [dict(adapter._feature_entry(parent), enabled=False)]
+    columns = table['columns'] + [
+        dict(kind='feature', name=parent.name, entityToken=parent.entityToken)
+    ]
+    send(adapter, 'variants.table.save', columns=columns, variants=[row])
+    saved = design.attributes.value
+    parent.reject_token = True
+
+    state = adapter._variants_state(design)
+    assert 'variantsError' not in state
+    assert state['timelineFeatures'] == [adapter._feature_entry(child)]
+    assert state['variantColumns'][1] == {**columns[1], 'missing': True}
+    assert state['variants'][0]['features'] == [{**row['features'][0], 'missing': True}]
+    with pytest.raises(Exception, match='Feature unavailable: Parent'):
+        send(adapter, 'variants.apply', id=row['id'])
+    assert design.attributes.value == saved
+    assert params[0].expression == '10 mm'
+    assert not calls and not log
 
 
 def test_feature_only_table_and_suppression_follow_timeline_not_table_order(model):

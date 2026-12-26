@@ -377,8 +377,8 @@ it('copies the full native reference from a nested row without editing the param
   const group = host.querySelector('[aria-label="Collapse box"]')!;
   const groupEvent = new MouseEvent('contextmenu', { bubbles: true, cancelable: true });
   act(() => void group.dispatchEvent(groupEvent));
-  expect(groupEvent.defaultPrevented).toBe(false);
-  expect(host.querySelector('[role="menu"]')).toBeNull();
+  expect(groupEvent.defaultPrevented).toBe(true);
+  expect(host.querySelector('[role="menu"]')?.textContent).toBe('Collapse');
   const row = host.querySelector('[data-parameter-name="box_inner_width"] .tree-name')!;
   const event = new MouseEvent('contextmenu', {
     bubbles: true,
@@ -554,4 +554,79 @@ it('allows only one rename even when name buttons are clicked without moving foc
   expect(host.querySelectorAll('input.tree-name')).toHaveLength(1);
   expect(document.activeElement).toBe(host.querySelector('input[aria-label="Rename height"]'));
   act(() => render(null, host));
+});
+
+it('exposes the actions of each parameter row and runs the existing buttons', () => {
+  const host = document.createElement('div');
+  document.body.appendChild(host);
+  const onEdit = vi.fn();
+  const onFavorite = vi.fn();
+  const onDelete = vi.fn();
+  const width = {
+    name: 'box_width',
+    expression: '10 mm',
+    value: 10,
+    unit: 'mm',
+    entityToken: 'width',
+    favorite: false,
+  };
+  act(() =>
+    render(
+      <ParameterList
+        parameters={[width]}
+        documentId="document"
+        onEdit={onEdit}
+        onFavorite={onFavorite}
+        onDelete={onDelete}
+        onRename={vi.fn()}
+        onDeleteNested={vi.fn()}
+        renderChildEditor={() => <div>Child editor</div>}
+      />,
+      host,
+    ),
+  );
+  function showMenu(selector: string) {
+    act(() => {
+      host
+        .querySelector(selector)!
+        .dispatchEvent(
+          new MouseEvent('contextmenu', { button: 2, bubbles: true, cancelable: true }),
+        );
+    });
+    return Array.from(host.querySelectorAll<HTMLButtonElement>('[role="menuitem"]'));
+  }
+  function select(items: HTMLButtonElement[], action: string) {
+    act(() => items.find((item) => item.textContent === action)!.click());
+  }
+  try {
+    const group = showMenu('[data-parameter-group="box"]');
+    expect(group.map((item) => item.textContent)).toEqual([
+      'Expand',
+      'Add nested parameter',
+      'Delete nested',
+    ]);
+    select(group, 'Expand');
+    const selector = '[data-parameter-name="box_width"]';
+    expect(showMenu(selector).map((item) => item.textContent)).toEqual([
+      'Add to favorites',
+      'Rename',
+      'Add nested parameter',
+      'Edit expression',
+      'Find References',
+      'Delete',
+    ]);
+    select(showMenu(selector), 'Add to favorites');
+    expect(onFavorite).toHaveBeenCalledWith(width);
+    select(showMenu(selector), 'Edit expression');
+    expect(onEdit).toHaveBeenCalledWith(width);
+    select(showMenu(selector), 'Delete');
+    expect(onDelete).toHaveBeenCalledWith(width);
+    select(showMenu(selector), 'Add nested parameter');
+    expect(host.textContent).toContain('Child editor');
+    select(showMenu(selector), 'Rename');
+    expect(host.querySelector('[aria-label="Rename box_width"]')).toBeInstanceOf(HTMLInputElement);
+  } finally {
+    act(() => render(null, host));
+    host.remove();
+  }
 });

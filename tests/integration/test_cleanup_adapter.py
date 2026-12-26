@@ -111,6 +111,90 @@ def delete(cleanup, state, names):
     )
 
 
+def nested_payload(parameters):
+    return {
+        'group': 'tray',
+        'parameters': [
+            {
+                'name': p.name,
+                'entityToken': p.entityToken,
+                'expression': p.expression,
+                'unit': p.unit,
+            }
+            for p in parameters
+        ],
+    }
+
+
+def test_nested_delete_orders_dependents_and_preserves_parent_and_siblings(cleanup):
+    parent = cleanup.add('tray')
+    base = cleanup.add('tray_base', 'tray/2', [parent])
+    leaf = cleanup.add('tray_section_leaf', 'tray_base/2', [base], favorite=True)
+    unrelated = [cleanup.add('tray__private'), cleanup.add('trays_leaf')]
+    payload = nested_payload([base, leaf])
+
+    assert cleanup.adapter.validate_mutation('parameters.deleteNested', payload)['target'][
+        'order'
+    ] == [leaf.name, base.name]
+    assert cleanup.deleted == []
+    cleanup.adapter.in_command = True
+    assert cleanup.adapter.request('parameters.deleteNested', payload) == {
+        'deleted': [leaf.name, base.name]
+    }
+    assert all(p in cleanup.parameters for p in [parent, *unrelated])
+    assert all(p not in cleanup.parameters for p in [base, leaf])
+
+
+@pytest.mark.parametrize(
+    ('blocker', 'code'),
+    [
+        ('external', 'DELETE_FAILED'),
+        ('parent', 'DELETE_FAILED'),
+        ('geometry', 'DELETE_FAILED'),
+        ('model-member', 'READ_ONLY'),
+        ('variant-target', 'DELETE_FAILED'),
+        ('variant-expression', 'DELETE_FAILED'),
+        ('new-child', 'CONFLICT'),
+        ('changed-expression', 'CONFLICT'),
+        ('changed-token', 'CONFLICT'),
+    ],
+)
+def test_nested_delete_preflight_rejects_unsafe_or_stale_scope(cleanup, blocker, code):
+    base = cleanup.add('tray_base')
+    leaf = cleanup.add('tray_leaf', 'tray_base/2', [base], user=blocker != 'model-member')
+    payload = nested_payload([base, leaf])
+    if blocker in ('external', 'parent', 'geometry'):
+        name = {'external': 'elsewhere', 'parent': 'tray', 'geometry': 'd2'}[blocker]
+        cleanup.add(name, 'tray_base/2', [base], user=blocker != 'geometry')
+    elif blocker == 'variant-target':
+        cleanup.table['columns'] = [
+            {'kind': 'parameter', 'name': 'old_base', 'entityToken': base.entityToken}
+        ]
+    elif blocker == 'variant-expression':
+        cleanup.table['variants'] = [
+            {'parameters': [{'name': 'spare', 'entityToken': 'spare', 'expression': 'tray_base/2'}]}
+        ]
+    elif blocker == 'new-child':
+        cleanup.add('tray_hidden')
+    elif blocker == 'changed-expression':
+        base.expression = '6 mm'
+    elif blocker == 'changed-token':
+        base.entityToken = 'new-token'
+    with pytest.raises(BridgeError) as error:
+        cleanup.adapter.validate_mutation('parameters.deleteNested', payload)
+    assert error.value.code == code
+    assert cleanup.deleted == []
+
+
+def test_nested_delete_requires_fusion_transaction(cleanup):
+    leaf = cleanup.add('tray_leaf')
+    cleanup.adapter.in_direct_apply = True
+    with pytest.raises(BridgeError) as error:
+        cleanup.adapter.request('parameters.deleteNested', nested_payload([leaf]))
+    assert error.value.code == 'TRANSACTION_REQUIRED'
+    assert cleanup.deleted == []
+
+
 def test_direct_export_document_does_not_read_parameters_and_original_state_returns(cleanup):
     adapter = cleanup.adapter
 

@@ -108,6 +108,7 @@ export function FindReferences({
         ref={trigger}
         class="icon parameter-references"
         title={t('Find References')}
+        data-row-action={t('Find References')}
         aria-label={t('Find References {name}', { name: parameter.name })}
         aria-haspopup="dialog"
         aria-expanded={open}

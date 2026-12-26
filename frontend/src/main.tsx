@@ -2,7 +2,7 @@ import { parameterGroupMembers } from './parameter-tree';
 import { keptDependencyOwner, updateCleanupSelection } from './cleanup-selection';
 import { incompleteExpression } from '../../src/expression-language';
 import { render, type ComponentChildren } from 'preact';
-import { useEffect, useRef, useState } from 'preact/hooks';
+import { useEffect, useLayoutEffect, useRef, useState } from 'preact/hooks';
 import { Calculator, Check, Copy, History, ListTree, PanelBottom, X } from 'lucide-preact';
 import { ParameterList, expressionWithoutUnit } from './parameter-list';
 import { ExpressionEditor } from './editor';
@@ -145,6 +145,12 @@ function SelectionStatusBar({ documentId }: { documentId?: string | null }) {
     </footer>
   );
 }
+type NestedDeletion = {
+  documentId: string;
+  group: string;
+  parameters: Pick<Parameter, 'name' | 'entityToken' | 'expression' | 'unit'>[];
+};
+
 export function App() {
   const mode = window.location.hash === '#cleanup' ? 'cleanup' : 'parameters';
   const [model, setModel] = useState<ModelState | null>(null),
@@ -231,6 +237,11 @@ export function App() {
     [confirm, setConfirm] = useState(false),
     [incomingPrefill, setIncomingPrefill] = useState<Prefill | null>(null),
     [confirmPrefill, setConfirmPrefill] = useState<Prefill | null>(null);
+  const [nestedDeletion, setNestedDeletion] = useState<NestedDeletion | null>(null);
+  const nestedDialog = useRef<HTMLDialogElement>(null);
+  useLayoutEffect(() => {
+    if (nestedDeletion) nestedDialog.current?.showModal();
+  }, [nestedDeletion]);
   const generation = useRef(0),
     focusGeneration = useRef(0),
     previewGen = useRef(0),
@@ -263,6 +274,7 @@ export function App() {
     setCleanup(null);
     setCleanupSnapshot('');
     setConfirm(false);
+    setNestedDeletion(null);
     setConfirmPrefill(null);
     try {
       const { systemLanguage, paletteAppearance, ...next } = await request<ModelState>('state.get');
@@ -370,6 +382,27 @@ export function App() {
       else void refreshOnFocus(true);
     });
   }, []);
+  const layoutDocument = model?.documentId;
+  useEffect(() => {
+    if (mode !== 'parameters' || !layoutDocument) return;
+    let checking = false;
+    const syncLayout = () => {
+      if (checking || document.hidden || doc.current !== layoutDocument) return;
+      checking = true;
+      void request('palette.layout', {}, layoutDocument)
+        .catch(() => {})
+        .finally(() => {
+          checking = false;
+        });
+    };
+    // Growing the Fusion window may leave the WebView at its old height, with no resize event.
+    const timer = window.setInterval(syncLayout, 500);
+    window.addEventListener('resize', syncLayout);
+    return () => {
+      window.clearInterval(timer);
+      window.removeEventListener('resize', syncLayout);
+    };
+  }, [mode, layoutDocument]);
   useEffect(() => {
     const gen = ++previewGen.current;
     setPreviewReady(false);
@@ -594,6 +627,43 @@ export function App() {
     } catch (e) {
       if (refreshFlight.current) await refreshFlight.current;
       if (doc.current === id) setProblem(message(e));
+    } finally {
+      busyRef.current = false;
+      setBusy(false);
+    }
+  }
+  function confirmNestedDeletion(group: string) {
+    const id = doc.current;
+    if (!id || !model || busyRef.current) return;
+    const parameters = parameterGroupMembers(model.parameters, group)
+      .filter(({ name }) => name !== group)
+      .map(({ name, entityToken, expression, unit }) => ({ name, entityToken, expression, unit }));
+    if (parameters.length) setNestedDeletion({ documentId: id, group, parameters });
+  }
+  function closeNestedDeletion() {
+    nestedDialog.current?.close();
+    setNestedDeletion(null);
+  }
+  async function deleteNested() {
+    if (!nestedDeletion || doc.current !== nestedDeletion.documentId || busyRef.current) return;
+    const { documentId: id, group, parameters } = nestedDeletion;
+    closeNestedDeletion();
+    busyRef.current = true;
+    setBusy(true);
+    setProblem('');
+    try {
+      await request('parameters.deleteNested', { group, parameters }, id);
+      if (refreshFlight.current) await refreshFlight.current;
+      if (doc.current === id) {
+        showNotice(t('Nested parameters deleted.'));
+        await refreshOnFocus(true);
+      }
+    } catch (e) {
+      if (refreshFlight.current) await refreshFlight.current;
+      if (doc.current === id) {
+        setProblem(message(e));
+        await refreshOnFocus(true);
+      }
     } finally {
       busyRef.current = false;
       setBusy(false);
@@ -1159,6 +1229,7 @@ export function App() {
                   : undefined
               }
               onDelete={(parameter) => void deleteParameter(parameter)}
+              onDeleteNested={available ? confirmNestedDeletion : undefined}
               onCleanup={() => {
                 const id = doc.current;
                 if (available && id && !busyRef.current)
@@ -1354,6 +1425,43 @@ export function App() {
           </div>
         )}
       </Presence>
+      {nestedDeletion && (
+        <dialog
+          ref={nestedDialog}
+          class="dialog nested-delete-dialog"
+          aria-labelledby="nested-delete-title"
+          onClose={() => setNestedDeletion(null)}
+        >
+          <h2 id="nested-delete-title">
+            {t(
+              nestedDeletion.parameters.length === 1
+                ? 'Delete {count} parameter?'
+                : 'Delete {count} parameters?',
+              {
+                count: nestedDeletion.parameters.length,
+              },
+            )}
+          </h2>
+          <p>
+            {t('Delete all parameters nested under “{group}”?', {
+              group: nestedDeletion.group.replaceAll('_', '.'),
+            })}
+          </p>
+          <div class="actions">
+            <button type="button" autofocus onClick={closeNestedDeletion}>
+              {t('Cancel')}
+            </button>
+            <button
+              type="button"
+              class="danger"
+              disabled={busy}
+              onClick={() => void deleteNested()}
+            >
+              {t('Delete nested')}
+            </button>
+          </div>
+        </dialog>
+      )}
       {mode === 'parameters' && (
         <PaletteSettings
           dialogRef={settingsDialog}

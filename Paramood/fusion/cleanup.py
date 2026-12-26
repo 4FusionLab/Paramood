@@ -162,6 +162,12 @@ class CleanupMixin:
             raise BridgeError('NO_SELECTION', 'Retained parameters need the selected dependencies.')
         # No write, even command termination, happens before all validation succeeds.
         self._before_mutation({'snapshot': preview['snapshot'], 'order': order})
+        self._delete_user_parameters(design, by_name, order)
+        self._cleanup_preview = None
+        return {'deleted': order, 'retained': sorted(set(names) - set(order))}
+
+    @staticmethod
+    def _delete_user_parameters(design, by_name, order):
         for name in order:
             p = design.userParameters.itemByName(name)
             if p != by_name[name] or not p.isValid or not p.isDeletable:
@@ -175,5 +181,3 @@ class CleanupMixin:
                 raise BridgeError(
                     'DELETE_FAILED', 'Fusion did not confirm deletion of ' + name + '.'
                 )
-        self._cleanup_preview = None
-        return {'deleted': order, 'retained': sorted(set(names) - set(order))}
