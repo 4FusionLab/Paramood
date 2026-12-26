@@ -16,6 +16,7 @@ def entry(monkeypatch):
         'ActiveSelectionEventHandler',
         'CommandEventHandler',
         'CommandCreatedEventHandler',
+        'ApplicationEventHandler',
         'DocumentEventHandler',
         'WorkspaceEventHandler',
         'UserInterfaceGeneralEventHandler',
@@ -785,6 +786,34 @@ def test_reopening_main_palette_keeps_manual_dimensions(entry):
     assert (palette.width, palette.height) == (447, 610)
 
 
+@pytest.mark.parametrize('first_height, expected_sizes', [(260, [(425, 1029)]), (410, [])])
+def test_first_state_request_fits_new_palette_without_overriding_manual_height(
+    entry, monkeypatch, first_height, expected_sizes
+):
+    sizes = []
+    palette = SimpleNamespace(
+        width=425,
+        height=first_height,
+        dockingState=4,
+        isValid=True,
+        isVisible=True,
+        isDockedInCanvas=True,
+        setSize=lambda width, height: sizes.append((width, height)),
+    )
+    entry._app = SimpleNamespace(activeViewport=SimpleNamespace(height=1029))
+    entry._palettes = {'parameters': palette}
+    entry.adsk.core.PaletteDockingStates = SimpleNamespace(PaletteDockStateRight=4)
+    monkeypatch.setattr(entry, '_respond', lambda mode, message: None)
+    handler = entry.HtmlHandler('parameters')
+    handler.initial_height = 260
+    request = SimpleNamespace(action='request', data=json.dumps({'action': 'state.get'}))
+    handler.notify(request)
+    assert request.returnData == 'OK'
+    palette.height = 260
+    handler.notify(request)
+    assert sizes == expected_sizes
+
+
 def test_external_command_end_refreshes_palette_without_invalidating_document(entry, monkeypatch):
     events = []
     monkeypatch.setattr(entry, '_broadcast', lambda action, data: events.append((action, data)))
@@ -799,6 +828,7 @@ def test_external_command_end_refreshes_palette_without_invalidating_document(en
 
 def test_document_activation_shows_deferred_palette_only_when_design_exists(entry, monkeypatch):
     shown = []
+    entry._app = SimpleNamespace(isStartupComplete=True)
     entry._palettes = {}
     entry._desired_visibility = {'parameters': True, 'cleanup': False}
     entry._adapter = SimpleNamespace(invalidate=lambda: None, _design=lambda: object())
@@ -810,6 +840,23 @@ def test_document_activation_shows_deferred_palette_only_when_design_exists(entr
     entry._adapter._design = lambda: None
     entry.DocumentActivated().notify(None)
     assert shown == []
+
+
+def test_automatic_palette_waits_for_fusion_startup(entry, monkeypatch):
+    shown = []
+    entry._app = SimpleNamespace(isStartupComplete=False)
+    entry._adapter = SimpleNamespace(invalidate=lambda: None, _design=lambda: object())
+    entry._desired_visibility = {'parameters': True, 'cleanup': False}
+    monkeypatch.setattr(entry, '_broadcast', lambda action, data: None)
+    monkeypatch.setattr(entry, '_show_palette', shown.append)
+
+    entry.DocumentActivated().notify(None)
+    entry.WorkspaceChanged().notify(None)
+    assert shown == []
+
+    entry._app.isStartupComplete = True
+    entry.StartupCompleted().notify(None)
+    assert shown == ['parameters']
 
 
 def test_cleanup_entry_opens_preview_palette(entry, monkeypatch):
