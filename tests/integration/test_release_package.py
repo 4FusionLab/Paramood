@@ -62,6 +62,7 @@ def test_packaged_addin_imports_under_its_release_name(tmp_path, monkeypatch):
         'ActiveSelectionEventHandler',
         'CommandEventHandler',
         'CommandCreatedEventHandler',
+        'ApplicationEventHandler',
         'DocumentEventHandler',
         'WorkspaceEventHandler',
         'UserInterfaceGeneralEventHandler',

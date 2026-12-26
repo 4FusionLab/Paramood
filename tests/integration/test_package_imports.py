@@ -14,6 +14,7 @@ def test_fusion_entry_import_ignores_other_addins_common_module_names(monkeypatc
         'ActiveSelectionEventHandler',
         'CommandEventHandler',
         'CommandCreatedEventHandler',
+        'ApplicationEventHandler',
         'DocumentEventHandler',
         'WorkspaceEventHandler',
         'UserInterfaceGeneralEventHandler',

@@ -170,6 +170,26 @@ class HtmlHandler(adsk.core.HTMLEventHandler):
     def __init__(self, mode):
         super().__init__()
         self.mode = mode
+        self.initial_height = None
+
+    def _fit_initial_height(self):
+        initial_height, self.initial_height = self.initial_height, None
+        if initial_height is None:
+            return
+        palette = _palettes.get(self.mode)
+        if (
+            not palette
+            or not palette.isValid
+            or not palette.isVisible
+            or palette.height != initial_height
+            or palette.dockingState != adsk.core.PaletteDockingStates.PaletteDockStateRight
+            or not getattr(palette, 'isDockedInCanvas', True)
+        ):
+            return
+        viewport = _app.activeViewport
+        if viewport and viewport.height > initial_height:
+            # Fusion caps the height to the space available under the ViewCube.
+            palette.setSize(palette.width, viewport.height)
 
     def notify(self, args):
         global _pending, _pending_palette, _pending_prefill, _pending_selection
@@ -291,6 +311,10 @@ class HtmlHandler(adsk.core.HTMLEventHandler):
                 _respond(self.mode, message)
                 if action == 'state.get':
                     _ready_modes.add(self.mode)
+                    try:
+                        self._fit_initial_height()
+                    except Exception:
+                        _app.log(traceback.format_exc())
                 if action == 'state.get' and self.mode == 'parameters' and _pending_prefill:
                     if _pending_prefill['documentId'] == _adapter.document_id:
                         _send('parameters', 'parameters.prefill', _pending_prefill)
@@ -632,7 +656,8 @@ def _show_palette(mode):
             raise RuntimeError('Fusion could not create palette ' + mode)
         _palettes[mode] = palette
         _ready_modes.discard(mode)
-        _listen(palette.incomingFromHTML, HtmlHandler(mode))
+        html_handler = HtmlHandler(mode)
+        _listen(palette.incomingFromHTML, html_handler)
         _listen(palette.closed, PaletteClosed(mode))
         if mode == 'cleanup':
             anchor = _palettes.get('parameters')
@@ -645,6 +670,9 @@ def _show_palette(mode):
             if hasattr(palette, 'isDockedInCanvas'):
                 palette.isDockedInCanvas = True
             palette.dockingState = adsk.core.PaletteDockingStates.PaletteDockStateRight
+            if getattr(palette, 'isTransparent', False):
+                # The first WebView request arrives after Fusion has laid out the dock.
+                html_handler.initial_height = palette.height
     else:
         _palettes[mode] = palette
     palette.isVisible = True
@@ -677,14 +705,26 @@ class ShowCreated(adsk.core.CommandCreatedEventHandler):
         _listen(args.command.execute, ShowExecute(self.mode))
 
 
+def _show_requested_palettes(missing_only=False):
+    if not _app.isStartupComplete or not _adapter or not _adapter._design():
+        return
+    for mode in ('parameters', 'cleanup'):
+        if _desired_visibility[mode] and (not missing_only or mode not in _palettes):
+            _show_palette(mode)
+
+
+class StartupCompleted(adsk.core.ApplicationEventHandler):
+    def notify(self, args):
+        try:
+            _show_requested_palettes(missing_only=True)
+        except Exception:
+            _app.log(traceback.format_exc())
+
+
 class WorkspaceChanged(adsk.core.WorkspaceEventHandler):
     def notify(self, args):
         try:
-            if not _adapter or not _adapter._design():
-                return
-            for mode in ('parameters', 'cleanup'):
-                if _desired_visibility[mode]:
-                    _show_palette(mode)
+            _show_requested_palettes()
         except Exception:
             _app.log(traceback.format_exc())
 
@@ -701,10 +741,7 @@ class DocumentActivated(adsk.core.DocumentEventHandler):
     def notify(self, args):
         try:
             DocumentChanged().notify(args)
-            if _adapter._design():
-                for mode in ('parameters', 'cleanup'):
-                    if _desired_visibility[mode] and mode not in _palettes:
-                        _show_palette(mode)
+            _show_requested_palettes(missing_only=True)
         except Exception:
             if _app:
                 _app.log(traceback.format_exc())
@@ -777,8 +814,11 @@ def run(context):
         _listen(_ui.commandTerminated, ExternalCommandEnded())
         _listen(_ui.activeSelectionChanged, TimelineSelectionChanged())
         _listen(_ui.workspaceActivated, WorkspaceChanged())
-        if _adapter._design():
-            _show_palette('parameters')
+        if _app.isStartupComplete:
+            _show_requested_palettes(missing_only=True)
+        else:
+            # At add-in load time Fusion may not have laid out its viewport yet.
+            _listen(_app.startupCompleted, StartupCompleted())
     except Exception:
         if _app:
             _app.log(traceback.format_exc())
